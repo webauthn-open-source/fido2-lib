@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>certUtils.js - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="Fido2AssertionResult.html">Fido2AssertionResult</a></li><li><a href="Fido2AttestationResult.html">Fido2AttestationResult</a></li><li><a href="Fido2Lib.html">Fido2Lib</a><ul class='methods'><li data-type='method'><a href="Fido2Lib.html#assertionOptions">assertionOptions</a></li><li data-type='method'><a href="Fido2Lib.html#assertionResult">assertionResult</a></li><li data-type='method'><a href="Fido2Lib.html#attestationOptions">attestationOptions</a></li><li data-type='method'><a href="Fido2Lib.html#attestationResult">attestationResult</a></li><li data-type='method'><a href="Fido2Lib.html#disableExtension">disableExtension</a></li><li data-type='method'><a href="Fido2Lib.html#enableExtension">enableExtension</a></li><li data-type='method'><a href="Fido2Lib.html#setExtensionOptions">setExtensionOptions</a></li><li data-type='method'><a href="Fido2Lib.html#.addAttestationFormat">addAttestationFormat</a></li><li data-type='method'><a href="Fido2Lib.html#.addExtension">addExtension</a></li><li data-type='method'><a href="Fido2Lib.html#.addMdsCollection">addMdsCollection</a></li><li data-type='method'><a href="Fido2Lib.html#.clearMdsCollections">clearMdsCollections</a></li><li data-type='method'><a href="Fido2Lib.html#.createMdsCollection">createMdsCollection</a></li><li data-type='method'><a href="Fido2Lib.html#.deleteAllAttestationFormats">deleteAllAttestationFormats</a></li><li data-type='method'><a href="Fido2Lib.html#.deleteAllExtensions">deleteAllExtensions</a></li><li data-type='method'><a href="Fido2Lib.html#.findMdsEntry">findMdsEntry</a></li></ul></li><li><a href="Fido2Result.html">Fido2Result</a></li><li><a href="MdsCollection.html">MdsCollection</a><ul class='methods'><li data-type='method'><a href="MdsCollection.html#addEntry">addEntry</a></li><li data-type='method'><a href="MdsCollection.html#addToc">addToc</a></li><li data-type='method'><a href="MdsCollection.html#findEntry">findEntry</a></li><li data-type='method'><a href="MdsCollection.html#getToc">getToc</a></li><li data-type='method'><a href="MdsCollection.html#validate">validate</a></li></ul></li><li><a href="MdsEntry.html">MdsEntry</a></li><li><a href="PublicKey.html">PublicKey</a><ul class='methods'><li data-type='method'><a href="PublicKey.html#fromCose">fromCose</a></li><li data-type='method'><a href="PublicKey.html#fromCryptoKey">fromCryptoKey</a></li><li data-type='method'><a href="PublicKey.html#fromJWK">fromJWK</a></li><li data-type='method'><a href="PublicKey.html#fromPem">fromPem</a></li><li data-type='method'><a href="PublicKey.html#getAlgorithm">getAlgorithm</a></li><li data-type='method'><a href="PublicKey.html#getKey">getKey</a></li><li data-type='method'><a href="PublicKey.html#keyForAlgorithm">keyForAlgorithm</a></li><li data-type='method'><a href="PublicKey.html#setAlgorithm">setAlgorithm</a></li><li data-type='method'><a href="PublicKey.html#toCose">toCose</a></li><li data-type='method'><a href="PublicKey.html#toJwk">toJwk</a></li><li data-type='method'><a href="PublicKey.html#toPem">toPem</a></li></ul></li></ul><h3>Global</h3><ul><li><a href="global.html#coseAlgToHashStr">coseAlgToHashStr</a></li><li><a href="global.html#coseAlgToStr">coseAlgToStr</a></li><li><a href="global.html#createExtensions">createExtensions</a></li><li><a href="global.html#factorToFlags">factorToFlags</a></li><li><a href="global.html#parseAttestationObject">parseAttestationObject</a></li><li><a href="global.html#parseClientResponse">parseClientResponse</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">certUtils.js</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import { ab2str, arrayBufferEquals, coerceToArrayBuffer, isPem, pemToBase64, tools } from "./utils.js";
+
+class Certificate {
+	constructor(cert) {
+		let decoded;
+
+		// Clean up base64 string
+		if (typeof cert === "string" || cert instanceof String) {
+			cert = cert.replace(/\r/g, "").trim();
+			decoded = ab2str(coerceToArrayBuffer(cert, "certificate"));
+		}
+
+		if (isPem(cert)) {
+			cert = pemToBase64(cert);
+		} else if (decoded &amp;&amp; isPem(decoded)) {
+			cert = pemToBase64(decoded);
+		}
+
+		// Clean up certificate
+		if (typeof cert === "string" || cert instanceof String) {
+			cert = cert.replace(/\n/g, "");
+		}
+
+		cert = coerceToArrayBuffer(cert, "certificate");
+		if (cert.byteLength === 0) {
+			throw new Error("cert was empty (0 bytes)");
+		}
+
+		const asn1 = tools.fromBER(cert);
+		if (asn1.offset === -1) {
+			throw new Error("error parsing ASN.1");
+		}
+
+		this._cert = new tools.pkijs.Certificate({ schema: asn1.result });
+		this.warning = new Map();
+		this.info = new Map();
+	}
+
+	getCommonName() {
+		return this.searchForCommonName(this._cert.subject.typesAndValues);
+	}
+
+	searchForCommonName(attributes) {
+		const X509_COMMON_NAME_KEY = "2.5.4.3";
+		// Search the attributes for the common name of the certificate
+		for (const attr of attributes) {
+			if (attr.type === X509_COMMON_NAME_KEY) {
+				return attr.value.valueBlock.value;
+			}
+		}
+		// Return empty string if not found
+		return "";
+	}
+
+	verify() {
+		const issuerCommonName = this.getIssuer();
+		const issuerCert = CertManager.getCertByCommonName(issuerCommonName);
+		const _issuerCert = issuerCert ? issuerCert._cert : undefined;
+		return this._cert.verify(_issuerCert)
+			.catch((err) => {
+				// who the hell throws a string?
+				if (typeof err === "string") {
+					err = new Error(err);
+				}
+
+				return Promise.reject(err);
+			});
+	}
+
+	async getPublicKey() {
+		const spki = this._cert.subjectPublicKeyInfo;
+		if (spki.algorithm.algorithmId === "1.3.101.112") {
+			return await tools.webcrypto.subtle.importKey("spki", spki.toSchema().toBER(false), { name: "Ed25519" }, true, ["verify"]);
+		}
+		const k = await this._cert.getPublicKey();
+		return k;
+	}
+
+	async getPublicKeyJwk() {
+		const publicKey = await this.getPublicKey();
+
+		// Covert CryptoKey to JWK
+		const publicKeyJwk = await tools.webcrypto.subtle.exportKey("jwk", publicKey);
+
+		return publicKeyJwk;
+	}
+
+	getIssuer() {
+		return this.searchForCommonName(this._cert.issuer.typesAndValues);
+	}
+
+	getSerial(compatibility) {
+		if (compatibility === undefined) {
+			console.warn("[DEPRECATION WARNING] Please use getSerial(\"v2\").");
+		} else if (compatibility === "v1") {
+			console.warn("[DEPRECATION WARNING] Please migrate to getSerial(\"v2\") which will return just the serial number.");
+		}
+
+		return (compatibility === "v2") 
+			? this._cert.serialNumber.valueBlock.toString()
+			: this.getCommonName();
+	}
+
+	getVersion() {
+		// x.509 versions:
+		// 0 = v1
+		// 1 = v2
+		// 2 = v3
+		return (this._cert.version + 1);
+	}
+
+	getSubject() {
+		const ret = new Map();
+		const subjectItems = this._cert.subject.typesAndValues;
+		for (const subject of subjectItems) {
+			const kv = resolveOid(subject.type,decodeValue(subject.value.valueBlock));
+			ret.set(kv.id, kv.value);
+		}
+
+		return ret;
+	}
+
+	getExtensions() {
+		const ret = new Map();
+
+		if (this._cert.extensions === undefined) return ret;
+
+		for (const ext of this._cert.extensions) {
+			let kv;
+
+			let v = ext.parsedValue || ext.extnValue;
+			try {
+				if (v.valueBlock) {
+					v = decodeValue(v.valueBlock);
+				}
+				kv = resolveOid(ext.extnID, v);
+			} catch (err) {
+				if (ext.critical === false) {
+					this.warning.set("x509-extension-error", ext.extnID + ": " + err.message);
+					continue;
+				} else {
+					throw err;
+				}
+			}
+
+			ret.set(kv.id, kv.value);
+		}
+
+		return ret;
+	}
+}
+
+function resolveOid(id, value) {
+	/* eslint complexity: ["off"] */
+	const ret = {
+		id,
+		value,
+	};
+
+	if (value &amp;&amp; value.valueHex) value = value.valueHex;
+
+	let retMap;
+	switch (id) {
+		// FIDO
+		case "1.3.6.1.4.1.45724.2.1.1":
+			ret.id = "fido-u2f-transports";
+			ret.value = decodeU2FTransportType(value);
+			return ret;
+		case "1.3.6.1.4.1.45724.1.1.4":
+			ret.id = "fido-aaguid";
+			return ret;
+			// Subject
+		case "2.5.4.6":
+			ret.id = "country-name";
+			return ret;
+		case "2.5.4.10":
+			ret.id = "organization-name";
+			return ret;
+		case "2.5.4.11":
+			ret.id = "organizational-unit-name";
+			return ret;
+		case "2.5.4.3":
+			ret.id = "common-name";
+			return ret;
+
+			// cert attributes
+
+		case "2.5.29.14":
+			ret.id = "subject-key-identifier";
+			return ret;
+		case "2.5.29.15":
+			ret.id = "key-usage";
+			ret.value = decodeKeyUsage(value);
+			return ret;
+		case "2.5.29.19":
+			ret.id = "basic-constraints";
+			return ret;
+		case "2.5.29.35":
+			retMap = new Map();
+			ret.id = "authority-key-identifier";
+			retMap.set("key-identifier", decodeValue(value.keyIdentifier));
+			// TODO: other values
+			ret.value = retMap;
+			return ret;
+		case "2.5.29.32":
+			ret.id = "certificate-policies";
+			ret.value = decodeCertificatePolicies(value);
+			return ret;
+		case "1.3.6.1.4.1.311.21.31":
+			ret.id = "policy-qualifiers";
+			ret.value = decodePolicyQualifiers(value);
+			return ret;
+		case "2.5.29.37":
+			ret.id = "ext-key-usage";
+			ret.value = decodeExtKeyUsage(value);
+			return ret;
+		case "2.5.29.17":
+			ret.id = "subject-alt-name";
+			ret.value = decodeAltNames(value);
+			return ret;
+		case "1.3.6.1.5.5.7.1.1":
+			ret.id = "authority-info-access";
+			ret.value = decodeAuthorityInfoAccess(value);
+			return ret;
+		case "1.3.6.1.5.5.7.48.2":
+			ret.id = "cert-authority-issuers";
+			if (typeof value !== "object") {
+				throw new Error("expect cert-authority-issues to have Object as value");
+			}
+			ret.value = decodeGeneralName(value.type, value.value);
+			return ret;
+		case "1.3.6.1.5.5.7.2.2":
+			ret.id = "policy-qualifier";
+			ret.value = decodeValue(value.valueBlock);
+			return ret;
+
+			// TPM
+		case "2.23.133.8.3":
+			ret.id = "tcg-kp-aik-certificate";
+			return ret;
+		case "2.23.133.2.1":
+			ret.id = "tcg-at-tpm-manufacturer";
+			return ret;
+		case "2.23.133.2.2":
+			ret.id = "tcg-at-tpm-model";
+			return ret;
+		case "2.23.133.2.3":
+			ret.id = "tcg-at-tpm-version";
+			return ret;
+
+			// Yubico
+		case "1.3.6.1.4.1.41482.2":
+			ret.id = "yubico-device-id";
+			ret.value = resolveOid(ab2str(value)).id;
+			return ret;
+		case "1.3.6.1.4.1.41482.1.1":
+			ret.id = "Security Key by Yubico";
+			return ret;
+		case "1.3.6.1.4.1.41482.1.2":
+			ret.id = "YubiKey NEO/NEO-n";
+			return ret;
+		case "1.3.6.1.4.1.41482.1.3":
+			ret.id = "YubiKey Plus";
+			return ret;
+		case "1.3.6.1.4.1.41482.1.4":
+			ret.id = "YubiKey Edge";
+			return ret;
+		case "1.3.6.1.4.1.41482.1.5":
+			ret.id = "YubiKey 4/YubiKey 4 Nano";
+			return ret;
+
+			// TODO
+			// 1.3.6.1.4.1.45724.1.1.4 FIDO AAGUID
+			// basic-constraints Yubico FIDO2, ST Micro
+			// 2.5.29.35 ST Micro
+			// subject-key-identifier ST Micro
+			// 1.3.6.1.4.1.41482.3.3 Yubico Firmware version, encoded as 3 bytes, like: 040300 for 4.3.0
+			// 1.3.6.1.4.1.41482.3.7 Yubico serial number of the YubiKey, encoded as an integer
+			// 1.3.6.1.4.1.41482.3.8 Yubico two bytes, the first encoding pin policy and the second touch policy
+			// Pin policy: 01 - never, 02 - once per session, 03 - always
+			// Touch policy: 01 - never, 02 - always, 03 - cached for 15s
+
+		default:
+			return ret;
+	}
+}
+
+function decodeValue(valueBlock) {
+	// Use property-based detection instead of constructor.name to avoid issues
+	// with bundlers that rename classes (e.g., Deno v2 bundler)
+	
+	// Check if it's a wrapper object with valueBlock property (OctetString, BmpString, Utf8String, Constructed)
+	// These are ASN.1 objects that wrap a valueBlock
+	if (valueBlock &amp;&amp; typeof valueBlock === "object" &amp;&amp; "valueBlock" in valueBlock &amp;&amp; valueBlock.valueBlock) {
+		const innerBlock = valueBlock.valueBlock;
+		
+		// Constructed wrapper: only decode the first element of the array
+		// (matches original case "Constructed")
+		if (Array.isArray(innerBlock.value) &amp;&amp; innerBlock.value.length > 0) {
+			return decodeValue(innerBlock.value[0]);
+		}
+		
+		// String wrapper types (BmpString, Utf8String): return the string value
+		// This must come before valueHex check because string types also have valueHex
+		// (matches original case "BmpString" and "Utf8String")
+		if ("value" in innerBlock &amp;&amp; typeof innerBlock.value === "string") {
+			return innerBlock.value;
+		}
+		
+		// OctetString wrapper: return the hex value
+		// (matches original case "OctetString")
+		if ("valueHex" in innerBlock &amp;&amp; innerBlock.valueHex instanceof ArrayBuffer) {
+			return innerBlock.valueHex;
+		}
+		
+		// Fallback to recursively decode the inner block
+		return decodeValue(innerBlock);
+	}
+	
+	// Now handle value blocks (objects without valueBlock property)
+	
+	// LocalIntegerValueBlock: has valueDec getter
+	// (matches original case "LocalIntegerValueBlock")
+	if ("valueDec" in valueBlock) {
+		return valueBlock.valueDec;
+	}
+	
+	// LocalBitStringValueBlock: has unusedBits and valueHex
+	// (matches original case "LocalBitStringValueBlock")
+	if ("unusedBits" in valueBlock &amp;&amp; "valueHex" in valueBlock &amp;&amp; valueBlock.valueHex instanceof ArrayBuffer) {
+		return new Uint8Array(valueBlock.valueHex)[0];
+	}
+	
+	// LocalOctetStringValueBlock: has isConstructed and valueHex but no unusedBits
+	// (matches original case "LocalOctetStringValueBlock")
+	if ("isConstructed" in valueBlock &amp;&amp; "valueHex" in valueBlock &amp;&amp; !("unusedBits" in valueBlock) &amp;&amp; valueBlock.valueHex instanceof ArrayBuffer) {
+		return valueBlock.valueHex;
+	}
+	
+	// LocalConstructedValueBlock: has value array, map over ALL elements
+	// (matches original case "LocalConstructedValueBlock")
+	// Must check for array specifically and NOT be a wrapper (no valueBlock property)
+	if (typeof valueBlock === "object" &amp;&amp; !("valueBlock" in valueBlock) &amp;&amp; "value" in valueBlock &amp;&amp; Array.isArray(valueBlock.value)) {
+		return valueBlock.value.map((v) => decodeValue(v));
+	}
+	
+	// String value blocks (LocalSimpleStringValueBlock, LocalUtf8StringValueBlock, LocalBmpStringValueBlock)
+	// These are value blocks (not wrappers) with a string value property
+	// (matches original case "LocalUtf8StringValueBlock", "LocalSimpleStringValueBlock", "LocalBmpStringValueBlock")
+	if ("value" in valueBlock &amp;&amp; typeof valueBlock.value === "string") {
+		return valueBlock.value;
+	}
+	
+	// If we can't determine the type, throw an error with helpful debug info
+	const blockType = Object.getPrototypeOf(valueBlock).constructor.name;
+	const availableProps = Object.keys(valueBlock).join(", ");
+	throw new TypeError(`unknown value type when decoding certificate: ${blockType} (properties: ${availableProps})`);
+}
+
+function decodeU2FTransportType(u2fRawTransports) {
+	const bitLen = 3;
+	const bitCount = 8 - bitLen - 1;
+	let type = (u2fRawTransports >> bitLen);
+	const ret = new Set();
+	for (let i = bitCount; i >= 0; i--) {
+		// https://fidoalliance.org/specs/fido-u2f-v1.2-ps-20170411/fido-u2f-authenticator-transports-extension-v1.2-ps-20170411.html
+		if (type &amp; 0x1) switch (i) {
+			case 0:
+				ret.add("bluetooth-classic");
+				break;
+			case 1:
+				ret.add("bluetooth-low-energy");
+				break;
+			case 2:
+				ret.add("usb");
+				break;
+			case 3:
+				ret.add("nfc");
+				break;
+			case 4:
+				ret.add("usb-internal");
+				break;
+			default:
+				throw new Error("unknown U2F transport type: " + type);
+		}
+		type >>= 1;
+	}
+	return ret;
+}
+
+function decodeKeyUsage(value) {
+	if (typeof value !== "number") {
+		throw new Error("certificate: expected 'keyUsage' value to be number");
+	}
+
+	const retSet = new Set();
+
+	if (value &amp; 0x80) retSet.add("digitalSignature");
+	if (value &amp; 0x40) retSet.add("contentCommitment");
+	if (value &amp; 0x20) retSet.add("keyEncipherment");
+	if (value &amp; 0x10) retSet.add("dataEncipherment");
+	if (value &amp; 0x08) retSet.add("keyAgreement");
+	if (value &amp; 0x04) retSet.add("keyCertSign");
+	if (value &amp; 0x02) retSet.add("cRLSign");
+	if (value &amp; 0x01) retSet.add("encipherOnly");
+	// decipherOnly is bit 8, in the second byte of the BIT STRING, which decodeValue does not surface
+
+	return retSet;
+}
+
+function decodeExtKeyUsage(value) {
+	let keyPurposes = value.keyPurposes;
+	if (typeof value !== "object" || !Array.isArray(keyPurposes)) {
+		throw new Error("expected extended key purposes to be an Array");
+	}
+
+	keyPurposes = keyPurposes.map((oid) => resolveOid(oid).id);
+	return keyPurposes;
+}
+
+function decodeCertificatePolicies(value) {
+	if (value &amp;&amp; Array.isArray(value.certificatePolicies)) {
+		value = value.certificatePolicies.map((policy) => resolveOid(policy.policyIdentifier, policy.policyQualifiers));
+	}
+
+	return value;
+}
+
+function decodePolicyQualifiers(value) {
+	if (value &amp;&amp; Array.isArray(value)) {
+		value = value.map((qual) => resolveOid(qual.policyQualifierId, qual.qualifier));
+	}
+
+	return value;
+}
+
+function decodeAltNames(value) {
+	if (typeof value !== "object" || !Array.isArray(value.altNames)) {
+		throw new Error("expected alternate names to be an Array");
+	}
+	let altNames = value.altNames;
+	altNames = altNames.map((name) => {
+		if (typeof name !== "object") {
+			throw new Error("expected alternate name to be an object");
+		}
+
+		if (name.type !== 4) {
+			throw new Error("expected all alternate names to be of general type");
+		}
+
+		if (typeof name.value !== "object" || !Array.isArray(name.value.typesAndValues)) {
+			throw new Error("malformatted alternate name");
+		}
+
+		return decodeGeneralName(name.type, name.value.typesAndValues);
+	});
+
+	return altNames;
+}
+
+function decodeAuthorityInfoAccess(v) {
+	if (typeof v !== "object" || !Array.isArray(v.accessDescriptions)) {
+		throw new Error("expected authority info access descriptions to be Array");
+	}
+
+	const retMap = new Map();
+	v.accessDescriptions.forEach((desc) => {
+		const { id, value } = resolveOid(desc.accessMethod, desc.accessLocation);
+		retMap.set(id, value);
+	});
+	return retMap;
+}
+
+function decodeGeneralName(type, v) {
+	if (typeof type !== "number") {
+		throw new Error("malformed general name in x509 certificate");
+	}
+
+	let nameList;
+	switch (type) {
+		case 0: // other name
+			throw new Error("general name 'other name' not supported");
+		case 1: // rfc822Name
+			throw new Error("general name 'rfc822Name' not supported");
+		case 2: // dNSName
+			throw new Error("general name 'dNSName' not supported");
+		case 3: // x400Address
+			throw new Error("general name 'x400Address' not supported");
+		case 4: // directoryName
+			if (!Array.isArray(v)) {
+				throw new Error("expected general name 'directory name' to be Array");
+			}
+
+			nameList = new Map();
+			v.forEach((val) => {
+				const { id, value } = resolveOid(val.type, decodeValue(val.value));
+				nameList.set(id, value);
+			});
+			return { directoryName: nameList };
+		case 5: // ediPartyName
+			throw new Error("general name 'ediPartyName' not supported");
+		case 6: // uniformResourceIdentifier
+			return { uniformResourceIdentifier: v };
+		case 7: // iPAddress
+			throw new Error("general name 'iPAddress' not supported");
+		case 8: // registeredID
+			throw new Error("general name 'registeredID' not supported");
+		default:
+			throw new Error("unknown general name type: " + type);
+	}
+}
+
+class CRL {
+	constructor(crl) {
+
+		// Clean up base64 string
+		if (typeof crl === "string" || crl instanceof String) {
+			crl = crl.replace(/\r/g, "");
+		}
+		
+		if (isPem(crl)) {
+			crl = pemToBase64(crl);
+		}
+		
+		crl = coerceToArrayBuffer(crl, "crl");
+		const asn1 = tools.fromBER(crl);
+		this._crl = new tools.pkijs.CertificateRevocationList({
+			schema: asn1.result,
+		});
+	}
+}
+
+const certMap = new Map();
+class CertManager {
+	static addCert(certBuf) {
+		const cert = new Certificate(certBuf);
+		const commonName = cert.getCommonName();
+		certMap.set(commonName, cert);
+
+		return true;
+	}
+
+	static getCerts() {
+		return new Map([...certMap]);
+	}
+
+	static getCertBySerial(serial) {
+		console.warn("[DEPRECATION WARNING] Please use CertManager.getCertByCommonName(commonName).");
+		return certMap.get(serial);
+	}
+
+	static getCertByCommonName(commonName) {
+		return certMap.get(commonName);
+	}
+
+	static removeAll() {
+		certMap.clear();
+	}
+
+	static async verifyCertChain(certs, roots, crls, checkDate) {
+		if (!Array.isArray(certs) ||
+            certs.length &lt; 1) {
+			throw new Error("expected 'certs' to be non-empty Array, got: " + certs);
+		}
+
+		certs = certs.map((cert) => {
+			if (!(cert instanceof Certificate)) {
+				// throw new Error("expected 'cert' to be an instance of Certificate");
+				cert = new Certificate(cert);
+			}
+
+			return cert._cert;
+		});
+
+		if (!Array.isArray(roots) ||
+            roots.length &lt; 1) {
+			throw new Error("expected 'roots' to be non-empty Array, got: " + roots);
+		}
+
+		roots = roots.map((r) => {
+			if (!(r instanceof Certificate)) {
+				// throw new Error("expected 'root' to be an instance of Certificate");
+				r = new Certificate(r);
+			}
+
+			return r._cert;
+		});
+
+		crls = crls || [];
+		if (!Array.isArray(crls)) {
+			throw new Error("expected 'crls' to be undefined or Array, got: " + crls);
+		}
+
+		crls = crls.map((crl) => {
+			if (!(crl instanceof CRL)) {
+				// throw new Error("expected 'crl' to be an instance of Certificate");
+				crl = new CRL(crl);
+			}
+
+			return crl._crl;
+		});
+
+		// certs are leaf first (x5c order), pkijs treats the last cert as the leaf
+		const chain = new tools.pkijs.CertificateChainValidationEngine({
+			trustedCerts: roots,
+			certs: certs.reverse(),
+			crls,
+			checkDate: checkDate || new Date(),
+		});
+
+		const res = await chain.verify();
+		if (!res.result) {
+			throw new Error(res.resultMessage);
+		} else {
+			return res;
+		}
+	}
+
+	/**
+	 * Verifies an attestation certificate chain against trust anchors.
+	 *
+	 * The anchor is selected by its full subject name and the chain is then verified with
+	 * signatures, so a certificate that only copies a trusted root's name is rejected.
+	 *
+	 * @param {Array} certs Attestation certificate first, followed by the rest of x5c
+	 * @param {Array} [roots] Trust anchors, defaults to the certificates in the CertManager
+	 * @param {Date} [checkDate] Date the chain has to be valid at, defaults to the issuance of the
+	 *   attestation certificate. The attestation signature already covers the registration's challenge,
+	 *   so an attestation certificate that expired since does not make the attestation stale.
+	 * @returns {Promise&lt;boolean>} false if no trust anchor issued any certificate in the chain,
+	 *   true if the chain verifies against a trust anchor or the attestation certificate itself is one
+	 * @throws {Error} if a trust anchor issued a certificate in the chain but the chain does not verify
+	 */
+	static async verifyAttestationChain(certs, roots, checkDate) {
+		const toPkijs = (cert) => (cert instanceof Certificate ? cert : new Certificate(cert))._cert;
+		const chain = certs.map(toPkijs);
+		const anchors = (roots || [...certMap.values()]).map(toPkijs);
+
+		// metadata sometimes lists the attestation certificate itself as the trust anchor
+		const der = (cert) => cert.toSchema().toBER(false);
+		const attCertDer = der(chain[0]);
+		if (anchors.some((anchor) => arrayBufferEquals(der(anchor), attCertDer))) {
+			return true;
+		}
+
+		const anchored = chain.some((cert) => anchors.some((anchor) => cert.issuer.isEqual(anchor.subject)));
+		if (!anchored) {
+			return false;
+		}
+
+		// certs are leaf first (x5c order), pkijs treats the last cert as the leaf
+		const engine = new tools.pkijs.CertificateChainValidationEngine({
+			trustedCerts: anchors,
+			certs: [...chain].reverse(),
+			checkDate: checkDate || chain[0].notBefore.value,
+		});
+		const res = await engine.verify();
+		if (!res.result) {
+			throw new Error("attestation certificate chain does not verify against a trusted root: " + res.resultMessage);
+		}
+
+		return true;
+	}
+}
+
+const helpers = {
+	resolveOid,
+};
+
+export { Certificate, CertManager, CRL, helpers };
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Nov 30 2026 06:08:04 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
