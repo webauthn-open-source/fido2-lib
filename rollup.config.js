@@ -15,6 +15,7 @@ const externals = [
 const tests = [
 	"test/algorithms.test.js",
 	"test/asn1.test.js",
+	"test/attestationCertSignature.test.js",
 	"test/certUtils.test.js",
 	"test/extAppId.test.js",
 	"test/ext.test.js",

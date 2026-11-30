@@ -6,6 +6,7 @@ import * as chaiAsPromised from "chai-as-promised";
 
 import { arrayBufferEquals, Certificate, CertManager, CRL, helpers as certHelpers } from "../lib/main.js";
 import * as h from "./helpers/fido2-helpers.js";
+import * as chainCerts from "./fixtures/attestationChain.js";
 
 chai.use(chaiAsPromised.default);
 const assert = chai.assert;
@@ -521,6 +522,55 @@ describe("cert utils", function() {
 
 			it("can add cert", function() {
 				CertManager.addCert(h.certs.yubicoRoot);
+			});
+		});
+
+		describe("verifyAttestationChain", function() {
+			const chainError = "attestation certificate chain does not verify against a trusted root";
+
+			it("returns true for a chain through an intermediate to a trusted root", async function() {
+				assert.isTrue(await CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate], [chainCerts.root]));
+			});
+
+			it("uses the certificates in the CertManager by default", async function() {
+				CertManager.addCert(chainCerts.root);
+				assert.isTrue(await CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate]));
+			});
+
+			it("returns false when no trust anchor issued a certificate in the chain", async function() {
+				assert.isFalse(await CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate], [chainCerts.ed25519Root]));
+			});
+
+			it("returns false when the intermediate is missing and only the root is trusted", async function() {
+				assert.isFalse(await CertManager.verifyAttestationChain([chainCerts.leaf], [chainCerts.root]));
+			});
+
+			it("returns true when the attestation certificate itself is trusted", async function() {
+				assert.isTrue(await CertManager.verifyAttestationChain([chainCerts.leaf], [chainCerts.leaf]));
+			});
+
+			it("throws when an intermediate has the right name but the wrong key", async function() {
+				await assert.isRejected(
+					CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.sameNameIntermediate], [chainCerts.root]),
+					Error,
+					chainError,
+				);
+			});
+
+			it("throws when the chain is not valid at checkDate", async function() {
+				await assert.isRejected(
+					CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate], [chainCerts.root], new Date("2000-01-01")),
+					Error,
+					chainError,
+				);
+			});
+
+			it("throws for a certificate signature pkijs cannot verify", async function() {
+				await assert.isRejected(
+					CertManager.verifyAttestationChain([chainCerts.ed25519SignedLeaf], [chainCerts.ed25519Root]),
+					Error,
+					chainError,
+				);
 			});
 		});
 
