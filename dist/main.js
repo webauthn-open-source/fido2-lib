@@ -23184,7 +23184,7 @@ var punycode = {
 };
 var punycode_es6_default = punycode;
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/buffer_utils.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/buffer_utils.js
 var encoder = new TextEncoder();
 var decoder = new TextDecoder();
 var strictDecoder = new TextDecoder("utf-8", {
@@ -23224,7 +23224,7 @@ function decodeBase64(encoded, url = false) {
   return bytes;
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/util/errors.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/util/errors.js
 var JOSEError = class extends Error {
   static code = "ERR_JOSE_GENERIC";
   code = "ERR_JOSE_GENERIC";
@@ -23288,7 +23288,7 @@ var JWSSignatureVerificationFailed = class extends JOSEError {
   }
 };
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/util/base64url.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/util/base64url.js
 var invalid = "The input to be decoded is not correctly encoded.";
 function decode2(input) {
   try {
@@ -23300,7 +23300,7 @@ function decode2(input) {
   }
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/validate.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/validate.js
 function isObject(input) {
   if (typeof input != "object" || input === null || Object.prototype.toString.call(input) !== "[object Object]") return false;
   const prototype = Object.getPrototypeOf(input);
@@ -23377,7 +23377,7 @@ function validateB64(protectedHeader, extensions2) {
   return true;
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/key.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/key.js
 var tag = (key) => key[Symbol.toStringTag];
 var jwkMatchesOp = (entry, key, usage) => {
   const { alg } = entry;
@@ -23516,7 +23516,7 @@ async function rawKey(key, expected, usage, extractable = false) {
   ])), checkCryptoKey(key, expected, usage), key;
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/key_descriptor.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/key_descriptor.js
 function table(entries) {
   const out = {
     __proto__: null
@@ -23528,7 +23528,7 @@ function table(entries) {
   return out;
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/jwe_algorithms.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/jwe_algorithms.js
 var wrap = [
   [
     "encrypt",
@@ -23695,7 +23695,7 @@ var ENC = table({
   "A256CBC-HS512": contentEncryption(512, true)
 });
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/jws_algorithms.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/jws_algorithms.js
 var sig = [
   [
     "verify"
@@ -23806,7 +23806,7 @@ function jwsAlgorithm(alg) {
   return entry;
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/jws_verify.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/jws_verify.js
 function prepareVerify(options) {
   return [
     options && validateAlgorithms("algorithms", options.algorithms),
@@ -23876,7 +23876,7 @@ async function verifyCompact(jws, shared, key) {
   }, shared, key, encodeCompactUnencodedPayload);
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/jwt_claims_set.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/jwt_claims_set.js
 var epoch = (date) => Math.floor(date.getTime() / 1e3);
 var multipliers = {
   s: 1,
@@ -23946,7 +23946,7 @@ function validateClaimsSet(protectedHeader, claimsSetBytes, options = {}) {
     if (typeof clockTolerance != "number") throw new TypeError("Invalid clockTolerance option type");
     tolerance = clockTolerance;
   }
-  validateInput("clockTolerance option", tolerance);
+  if (validateInput("clockTolerance option", tolerance), tolerance < 0) throw new TypeError("Invalid clockTolerance option input");
   const { currentDate } = options, now = validateInput("currentDate option", epoch(currentDate === void 0 ? /* @__PURE__ */ new Date() : currentDate)), iat = validateNumericDate(claimsSet, "iat", maxTokenAge !== void 0), nbf = validateNumericDate(claimsSet, "nbf");
   if (nbf !== void 0 && nbf > now + tolerance) throw new JWTClaimValidationFailed('"nbf" claim timestamp check failed', claimsSet, "nbf", checkFailed);
   const exp = validateNumericDate(claimsSet, "exp");
@@ -23959,7 +23959,7 @@ function validateClaimsSet(protectedHeader, claimsSetBytes, options = {}) {
   return claimsSet;
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/jwt/verify.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/jwt/verify.js
 async function jwtVerify(jwt, key, options) {
   const [verified, b64] = await verifyCompact(jwt, prepareVerify(options), key);
   if (!b64) throw new JWTInvalid("JWTs MUST NOT use unencoded payload");
@@ -23970,7 +23970,7 @@ async function jwtVerify(jwt, key, options) {
   };
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/lib/key_algorithm.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/lib/key_algorithm.js
 function unsupportedAlg(source = 'JWK "alg" (Algorithm) Parameter') {
   throw new JOSENotSupported(`Invalid or unsupported ${source} value`);
 }
@@ -23978,7 +23978,7 @@ function keyAlgorithm(alg, source) {
   return (typeof alg == "string" ? JWS[alg] ?? JWE[alg] : void 0) ?? unsupportedAlg(source);
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/key/import.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/key/import.js
 async function importJWK(jwk, alg, options) {
   if (!isObject(jwk)) throw new TypeError("JWK must be an object");
   const normalized = normalizeJwk(jwk), extractable = validateExtractableOption(options?.extractable), { alg: jwkAlg } = normalized;
@@ -24001,7 +24001,7 @@ async function importJWK(jwk, alg, options) {
   }
 }
 
-// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.14/dist/webapi/util/decode_protected_header.js
+// ../../../.cache/deno/npm/registry.npmjs.org/jose/6.2.15/dist/webapi/util/decode_protected_header.js
 function decodeProtectedHeader(token) {
   let encodedProtectedHeader;
   if (typeof token == "string") {
@@ -51483,6 +51483,49 @@ var CertManager = class {
       return res;
     }
   }
+  /**
+  * Verifies an attestation certificate chain against trust anchors.
+  *
+  * The anchor is selected by its full subject name and the chain is then verified with
+  * signatures, so a certificate that only copies a trusted root's name is rejected.
+  *
+  * @param {Array} certs Attestation certificate first, followed by the rest of x5c
+  * @param {Array} [roots] Trust anchors, defaults to the certificates in the CertManager
+  * @param {Date} [checkDate] Date the chain has to be valid at, defaults to the issuance of the
+  *   attestation certificate. The attestation signature already covers the registration's challenge,
+  *   so an attestation certificate that expired since does not make the attestation stale.
+  * @returns {Promise<boolean>} false if no trust anchor issued any certificate in the chain,
+  *   true if the chain verifies against a trust anchor or the attestation certificate itself is one
+  * @throws {Error} if a trust anchor issued a certificate in the chain but the chain does not verify
+  */
+  static async verifyAttestationChain(certs, roots, checkDate) {
+    const toPkijs = (cert) => (cert instanceof Certificate3 ? cert : new Certificate3(cert))._cert;
+    const chain = certs.map(toPkijs);
+    const anchors = (roots || [
+      ...certMap.values()
+    ]).map(toPkijs);
+    const der = (cert) => cert.toSchema().toBER(false);
+    const attCertDer = der(chain[0]);
+    if (anchors.some((anchor) => arrayBufferEquals(der(anchor), attCertDer))) {
+      return true;
+    }
+    const anchored = chain.some((cert) => anchors.some((anchor) => cert.issuer.isEqual(anchor.subject)));
+    if (!anchored) {
+      return false;
+    }
+    const engine2 = new toolbox_exports.pkijs.CertificateChainValidationEngine({
+      trustedCerts: anchors,
+      certs: [
+        ...chain
+      ].reverse(),
+      checkDate: checkDate || chain[0].notBefore.value
+    });
+    const res = await engine2.verify();
+    if (!res.result) {
+      throw new Error("attestation certificate chain does not verify against a trusted root: " + res.resultMessage);
+    }
+    return true;
+  }
 };
 var helpers = {
   resolveOid
@@ -53958,20 +54001,17 @@ async function validateSignature(rawClientData, authenticatorData, sig2, hashAlg
   const verify = await toolbox_exports.verifySignature(publicKey, sig2, appendBuffer(authenticatorData, clientDataHash), hashAlg);
   return verify;
 }
-async function validateCerts(parsedAttCert, aaguid, _x5c, audit) {
+async function validateCerts(parsedAttCert, aaguid, x5c, audit) {
   if (CertManager.getCerts().size === 0) {
     u2fRootCerts.forEach((cert) => CertManager.addCert(cert));
   }
   const attCert = new Certificate3(coerceToBase64(parsedAttCert, "parsedAttCert"));
-  try {
-    await attCert.verify();
-  } catch (e) {
-    const err = e;
-    if (err.message === "Please provide issuer certificate as a parameter") {
-      audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
-    } else {
-      throw err;
-    }
+  const chain = [
+    attCert,
+    ...x5c.map((cert) => coerceToBase64(cert, "x5c cert"))
+  ];
+  if (!await CertManager.verifyAttestationChain(chain)) {
+    audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
   }
   audit.journal.add("x5c");
   if (attCert.getVersion() !== 3) {
@@ -54067,14 +54107,10 @@ async function fidoU2fValidateFn() {
     u2fRootCerts.forEach((cert2) => CertManager.addCert(cert2));
   }
   const attCert = new Certificate3(coerceToBase64(parsedAttCert, "parsedAttCert"));
-  try {
-    await attCert.verify();
-  } catch (err) {
-    if (err.message === "Please provide issuer certificate as a parameter") {
-      this.audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
-    } else {
-      throw err;
-    }
+  if (!await CertManager.verifyAttestationChain([
+    attCert
+  ])) {
+    this.audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
   }
   if (attCert.getVersion() !== 3) {
     throw new Error("expected U2F attestation certificate to be x.509v3");
@@ -54581,15 +54617,12 @@ async function tpmValidateFn() {
   this.audit.journal.add("sig");
   this.audit.journal.add("certInfo");
   const attCert = new Certificate3(coerceToBase64(parsedAttCert, "parsedAttCert"));
-  try {
-    await attCert.verify();
-  } catch (e) {
-    const err = e;
-    if (err.message === "Please provide issuer certificate as a parameter") {
-      this.audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
-    } else {
-      throw err;
-    }
+  const chain = [
+    attCert,
+    ...this.authnrData.get("x5c").map((cert2) => coerceToBase64(cert2, "x5c cert"))
+  ];
+  if (!await CertManager.verifyAttestationChain(chain)) {
+    this.audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
   }
   if (attCert.getVersion() !== 3) {
     throw new Error("expected TPM attestation certificate to be x.509v3");
@@ -54663,6 +54696,9 @@ var tpmAttestation = {
   validateFn: tpmValidateFn
 };
 
+// lib/attestations/appleRootCert.js
+var appleWebAuthnRootCert = "-----BEGIN CERTIFICATE-----\nMIICEjCCAZmgAwIBAgIQaB0BbHo84wIlpQGUKEdXcTAKBggqhkjOPQQDAzBLMR8w\nHQYDVQQDDBZBcHBsZSBXZWJBdXRobiBSb290IENBMRMwEQYDVQQKDApBcHBsZSBJ\nbmMuMRMwEQYDVQQIDApDYWxpZm9ybmlhMB4XDTIwMDMxODE4MjEzMloXDTQ1MDMx\nNTAwMDAwMFowSzEfMB0GA1UEAwwWQXBwbGUgV2ViQXV0aG4gUm9vdCBDQTETMBEG\nA1UECgwKQXBwbGUgSW5jLjETMBEGA1UECAwKQ2FsaWZvcm5pYTB2MBAGByqGSM49\nAgEGBSuBBAAiA2IABCJCQ2pTVhzjl4Wo6IhHtMSAzO2cv+H9DQKev3//fG59G11k\nxu9eI0/7o6V5uShBpe1u6l6mS19S1FEh6yGljnZAJ+2GNP1mi/YK2kSXIuTHjxA/\npcoRf7XkOtO4o1qlcaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUJtdk\n2cV4wlpn0afeaxLQG2PxxtcwDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMDA2cA\nMGQCMFrZ+9DsJ1PW9hfNdBywZDsWDbWFp28it1d/5w2RPkRX3Bbn/UbDTNLx7Jr3\njAGGiQIwHFj+dJZYUJR786osByBelJYsVZd2GbHQu209b5RCmGQ21gpSAk9QZW4B\n1bWeT0vT\n-----END CERTIFICATE-----\n";
+
 // lib/attestations/apple.js
 function appleParseFn(attStmt) {
   const ret = /* @__PURE__ */ new Map();
@@ -54719,6 +54755,15 @@ async function appleValidateFn() {
   this.audit.journal.add("credentialPublicKeyPem");
   if (credentialPublicKeyReexportedPem !== certificatePublicKeyReexportedPem) {
     throw new Error("certificatePublicKey did not match credentialPublicKey");
+  }
+  const chain = [
+    credCert,
+    ...this.authnrData.get("x5c").map((cert) => coerceToBase64(cert, "apple x5c cert"))
+  ];
+  if (!await CertManager.verifyAttestationChain(chain, [
+    appleWebAuthnRootCert
+  ])) {
+    throw new Error("apple attestation: certificate chain does not lead to the Apple WebAuthn Root CA");
   }
   this.audit.journal.add("x5c");
   this.audit.info.set("attestation-type", "anonca");
