@@ -118,13 +118,13 @@ describe("signature algorithms", function() {
 		});
 	});
 
-	it("rejects an attestation certificate signed with Ed25519", function() {
-		return assert.isRejected(
-			register("Ed25519 packed-basic:Ed25519-cert"),
-			Error,
-			"Unsupported signature algorithm",
-		);
-	});
+	// both attestation certificates are self-signed, so no trust anchor vouches for them
+	for (const name of ["Ed25519 packed-basic:Ed25519-cert", "Ed25519 packed-basic:ES256-cert"]) {
+		it(`does not report the self-signed attestation certificate in ${name} as validated`, async function() {
+			const reg = await register(name);
+			assert.isTrue(reg.audit.warning.has("attesation-not-validated"));
+		});
+	}
 
 	it("exports an Ed25519 credential as an OKP JWK", async function() {
 		const reg = await register("Ed25519 none");

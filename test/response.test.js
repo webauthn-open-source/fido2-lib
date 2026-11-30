@@ -5,7 +5,8 @@ import * as chai from "chai";
 import * as h from "./helpers/fido2-helpers.js";
 
 // Testing subject
-import { coerceToArrayBuffer, Fido2AssertionResult, Fido2AttestationResult, Fido2Result } from "../lib/main.js";
+import { CertManager, coerceToArrayBuffer, Fido2AssertionResult, Fido2AttestationResult, Fido2Result } from "../lib/main.js";
+import { microsoftTpmRoot } from "./fixtures/attestationChain.js";
 const assert = chai.assert;
 
 describe("Fido2Result", function() {
@@ -195,6 +196,20 @@ describe("Fido2AttestationResult", function() {
 		assert.isTrue(auditInfo.has("authority-info-access"), "audit info has authority-info-access");
 		assert.isTrue(auditInfo.has("attestation-type"), "audit info has attestation-type");
 		assert.isTrue(ret.audit.warning.has("attesation-not-validated"), "audit warning has attesation-not-validated");
+	});
+
+	it("validates 'tpm' attestation through its intermediate to the Microsoft TPM root", async function() {
+		CertManager.addCert(microsoftTpmRoot);
+		try {
+			const ret = await Fido2AttestationResult.create(h.lib.makeCredentialAttestationTpmResponse, {
+				origin: "https://webauthn.org",
+				challenge: "wk6LqEXAMAZpqcTYlY2yor5DjiyI_b1gy9nDOtCB1yGYnm_4WG4Uk24FAr7AxTOFfQMeigkRxOTLZNrLxCvV_Q",
+				flags: ["UP", "AT"],
+			});
+			assert.isFalse(ret.audit.warning.has("attesation-not-validated"));
+		} finally {
+			CertManager.removeAll();
+		}
 	});
 });
 
