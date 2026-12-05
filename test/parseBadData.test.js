@@ -7,7 +7,7 @@ import * as chaiAsPromised from "chai-as-promised";
 import { coerceToArrayBuffer, tools } from "../lib/main.js";
 
 // Test subject
-import { parseAttestationObject } from "../lib/main.js";
+import { parseAttestationObject, parseAuthenticatorData } from "../lib/main.js";
 
 chai.use(chaiAsPromised.default);
 const { assert } = chai;
@@ -143,11 +143,47 @@ describe("bad attestationObject", function() {
 });
 
 describe("bad authenticatorData", function() {
-	it("zero length ArrayBuffer");
+	it("zero length ArrayBuffer", async function() {
+		const err = await assert.isRejected(
+			parseAuthenticatorData(new ArrayBuffer(0)),
+			Error,
+			"authnrDataArrayBuffer is too short: expected at least 37 bytes",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
+	it("truncated authenticatorData (< 37 bytes)", async function() {
+		const err = await assert.isRejected(
+			parseAuthenticatorData(new ArrayBuffer(27)),
+			Error,
+			"authnrDataArrayBuffer is too short: expected at least 37 bytes",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
 	it("ArrayBuffer full of random bytes");
 	it("string, but not base64");
 	it("malformed CBOR");
-	it("AT flag set, but no attestation data"); // priority
+	it("AT flag set, but no attestation data", async function() {
+		const buf = new Uint8Array(37);
+		buf[32] = 0x41; // UP + AT
+		const err = await assert.isRejected(
+			parseAuthenticatorData(buf.buffer),
+			Error,
+			"authnrDataArrayBuffer is too short for attested credential data",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
+	it("AT flag set, but truncated credential ID", async function() {
+		const buf = new Uint8Array(55); // 37 + 16 (aaguid) + 2 (credIdLen)
+		buf[32] = 0x41; // UP + AT
+		buf[53] = 0x00;
+		buf[54] = 0x20; // claims 32-byte credId, 0 bytes remaining
+		const err = await assert.isRejected(
+			parseAuthenticatorData(buf.buffer),
+			Error,
+			"authnrDataArrayBuffer is too short for credential ID",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
 	it("ED flag set, but no extension data"); // priority
 	it("AT flag set, but random data"); // priority
 	it("ED flag set, but random data"); // priority

@@ -6,7 +6,7 @@ import * as chaiAsPromised from "chai-as-promised";
 import * as h from "./helpers/fido2-helpers.js";
 import { tpmEccAttestation } from "./fixtures/tpmEccAttestation.js";
 
-import { arrayBufferEquals, coerceToArrayBuffer, coerceToBase64 } from "../lib/main.js";
+import { arrayBufferEquals, coerceToArrayBuffer, coerceToBase64, tools } from "../lib/main.js";
 
 // Test subject
 import { parseAttestationObject, parseAuthnrAttestationResponse } from "../lib/main.js";
@@ -445,5 +445,103 @@ describe("parseAttestationObject (tpm with an ECC key)", function() {
 		assert.isUndefined(certInfo.get("qualifiedSignerHashType"));
 		assert.strictEqual(certInfo.get("qualifiedSigner").byteLength, 0);
 		assert.strictEqual(certInfo.get("nameHashType"), "TPM_ALG_SHA256");
+	});
+});
+
+describe("parseAttestationObject (malformed tpm bounds)", function() {
+	const validTpmObj = tools.cbor.decode(
+		new Uint8Array(coerceToArrayBuffer(tpmEccAttestation.valid.attestationObject, "attestationObject")),
+	);
+
+	function encodeMutatedTpm(overrides) {
+		const mutated = {
+			fmt: validTpmObj.fmt,
+			authData: validTpmObj.authData,
+			attStmt: {
+				...validTpmObj.attStmt,
+				...overrides,
+			},
+		};
+		return coerceToArrayBuffer(tools.cbor.encode(mutated), "mutatedTpm");
+	}
+
+	it("rejects truncated certInfo with Error instead of RangeError", async function() {
+		// Valid magic (0xff544347) + TPM_ST_ATTEST_CERTIFY (0x8017), truncated at 6 bytes
+		const truncatedCertInfo = new Uint8Array([0xff, 0x54, 0x43, 0x47, 0x80, 0x17]);
+		const err = await assert.isRejected(
+			parseAttestationObject(encodeMutatedTpm({ certInfo: truncatedCertInfo })),
+			Error,
+			"tpm attestation: certInfo is truncated",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
+
+	it("rejects certInfo with oversized TPM2B length prefix", async function() {
+		// Magic + type + qualifiedSigner length 0xffff with no payload
+		const oversizedCertInfo = new Uint8Array([0xff, 0x54, 0x43, 0x47, 0x80, 0x17, 0xff, 0xff]);
+		const err = await assert.isRejected(
+			parseAttestationObject(encodeMutatedTpm({ certInfo: oversizedCertInfo })),
+			Error,
+			"tpm attestation: certInfo is truncated",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
+
+	it("rejects certInfo truncated before clockInfo/firmwareVersion", async function() {
+		// Magic + type + empty qualifiedSigner (0x0000) + empty extraData (0x0000) + 4 bytes (< 25)
+		const shortClockCertInfo = new Uint8Array([
+			0xff, 0x54, 0x43, 0x47, 0x80, 0x17,
+			0x00, 0x00,
+			0x00, 0x00,
+			0x00, 0x00, 0x00, 0x00,
+		]);
+		const err = await assert.isRejected(
+			parseAttestationObject(encodeMutatedTpm({ certInfo: shortClockCertInfo })),
+			Error,
+			"tpm attestation: certInfo is truncated",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
+
+	it("rejects truncated pubArea with Error instead of RangeError", async function() {
+		const err = await assert.isRejected(
+			parseAttestationObject(encodeMutatedTpm({ pubArea: new Uint8Array(4) })),
+			Error,
+			"tpm attestation: pubArea is truncated",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
+
+	it("rejects pubArea with truncated ECC parameters", async function() {
+		// type=TPM_ALG_ECC (0x0023), nameAlg=SHA256 (0x000b), attrs=0, authPolicy len=0, truncated before ECC params
+		const shortEccPubArea = new Uint8Array([
+			0x00, 0x23,
+			0x00, 0x0b,
+			0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00,
+		]);
+		const err = await assert.isRejected(
+			parseAttestationObject(encodeMutatedTpm({ pubArea: shortEccPubArea })),
+			Error,
+			"tpm attestation: pubArea is truncated",
+		);
+		assert.isFalse(err instanceof RangeError);
+	});
+
+	it("rejects pubArea with truncated RSA parameters", async function() {
+		// type=TPM_ALG_RSA (0x0001), nameAlg=SHA256 (0x000b), attrs=0, authPolicy len=0, only 4 bytes of RSA params (< 10)
+		const shortRsaPubArea = new Uint8Array([
+			0x00, 0x01,
+			0x00, 0x0b,
+			0x00, 0x00, 0x00, 0x00,
+			0x00, 0x00,
+			0x00, 0x10, 0x00, 0x10,
+		]);
+		const err = await assert.isRejected(
+			parseAttestationObject(encodeMutatedTpm({ pubArea: shortRsaPubArea })),
+			Error,
+			"tpm attestation: pubArea is truncated",
+		);
+		assert.isFalse(err instanceof RangeError);
 	});
 });
