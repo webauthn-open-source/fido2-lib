@@ -55,6 +55,7 @@ const assert = Object.assign(() => {}, {
 	isNull: (a) => assertStrictEquals(a, null),
 	isFalse: (a) => assertStrictEquals(a, false),
 	isDefined: (a) => assertEquals(typeof a !== "undefined", true),
+	include: (a, b) => assertEquals(true, a.includes(b)),
 });
 
 const use = () => {};
