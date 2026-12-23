@@ -537,6 +537,20 @@ describe("cert utils", function() {
 				assert.isTrue(await CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate]));
 			});
 
+			for (const [first, second] of [["root", "sameNameRoot"], ["sameNameRoot", "root"]]) {
+				it(`finds the root when a root with the same name is added as well (${first} first)`, async function() {
+					CertManager.addCert(chainCerts[first]);
+					CertManager.addCert(chainCerts[second]);
+					assert.isTrue(await CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate]));
+				});
+			}
+
+			it("doesn't use certificates after removeAll", async function() {
+				CertManager.addCert(chainCerts.root);
+				CertManager.removeAll();
+				assert.isFalse(await CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate]));
+			});
+
 			it("returns false when no trust anchor issued a certificate in the chain", async function() {
 				assert.isFalse(await CertManager.verifyAttestationChain([chainCerts.leaf, chainCerts.intermediate], [chainCerts.ed25519Root]));
 			});
