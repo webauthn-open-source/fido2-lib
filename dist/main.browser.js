@@ -51005,7 +51005,7 @@ var Certificate3 = class {
     }
     if (isPem(cert)) {
       cert = pemToBase64(cert);
-    } else if (decoded && isPem(decoded)) {
+    } else if (decoded && decoded.trimStart().startsWith("-----BEGIN ") && isPem(decoded)) {
       cert = pemToBase64(decoded);
     }
     if (typeof cert === "string" || cert instanceof String) {
@@ -51418,12 +51418,47 @@ var CRL = class {
     });
   }
 };
+var MAX_ATTESTATION_CHAIN_LENGTH = 10;
+async function isIssuedBy(cert, issuer) {
+  if (!cert.issuer.isEqual(issuer.subject)) return false;
+  try {
+    return await cert.verify(issuer);
+  } catch (_err) {
+    return false;
+  }
+}
+async function findCertPath(certs, anchors) {
+  const paths = [
+    [
+      certs[0]
+    ]
+  ];
+  let unused = certs.slice(1);
+  for (const path of paths) {
+    const last = path[path.length - 1];
+    for (const anchor of anchors) {
+      if (await isIssuedBy(last, anchor)) return path;
+    }
+    const remaining = [];
+    for (const cert of unused) {
+      if (await isIssuedBy(last, cert)) paths.push([
+        ...path,
+        cert
+      ]);
+      else remaining.push(cert);
+    }
+    unused = remaining;
+  }
+  throw new Error("No valid certificate paths found");
+}
 var certMap = /* @__PURE__ */ new Map();
-var CertManager = class {
+var trustAnchorMap = /* @__PURE__ */ new Map();
+var CertManager = class _CertManager {
   static addCert(certBuf) {
     const cert = new Certificate3(certBuf);
     const commonName = cert.getCommonName();
     certMap.set(commonName, cert);
+    trustAnchorMap.set(coerceToBase64(cert._cert.toSchema().toBER(false), "certificate"), cert);
     return true;
   }
   static getCerts() {
@@ -51440,6 +51475,7 @@ var CertManager = class {
   }
   static removeAll() {
     certMap.clear();
+    trustAnchorMap.clear();
   }
   static async verifyCertChain(certs, roots, crls, checkDate) {
     if (!Array.isArray(certs) || certs.length < 1) {
@@ -51470,9 +51506,10 @@ var CertManager = class {
       }
       return crl._crl;
     });
+    const path = await findCertPath(certs, roots);
     const chain = new toolbox_exports.pkijs.CertificateChainValidationEngine({
       trustedCerts: roots,
-      certs: certs.reverse(),
+      certs: path.reverse(),
       crls,
       checkDate: checkDate || /* @__PURE__ */ new Date()
     });
@@ -51490,7 +51527,7 @@ var CertManager = class {
   * signatures, so a certificate that only copies a trusted root's name is rejected.
   *
   * @param {Array} certs Attestation certificate first, followed by the rest of x5c
-  * @param {Array} [roots] Trust anchors, defaults to the certificates in the CertManager
+  * @param {Array} [roots] Trust anchors, defaults to all certificates added to the CertManager
   * @param {Date} [checkDate] Date the chain has to be valid at, defaults to the issuance of the
   *   attestation certificate. The attestation signature already covers the registration's challenge,
   *   so an attestation certificate that expired since does not make the attestation stale.
@@ -51499,10 +51536,13 @@ var CertManager = class {
   * @throws {Error} if a trust anchor issued a certificate in the chain but the chain does not verify
   */
   static async verifyAttestationChain(certs, roots, checkDate) {
+    if (certs.length > MAX_ATTESTATION_CHAIN_LENGTH) {
+      throw new Error("attestation certificate chain is too long");
+    }
     const toPkijs = (cert) => (cert instanceof Certificate3 ? cert : new Certificate3(cert))._cert;
     const chain = certs.map(toPkijs);
     const anchors = (roots || [
-      ...certMap.values()
+      ...trustAnchorMap.values()
     ]).map(toPkijs);
     const der = (cert) => cert.toSchema().toBER(false);
     const attCertDer = der(chain[0]);
@@ -51513,16 +51553,12 @@ var CertManager = class {
     if (!anchored) {
       return false;
     }
-    const engine2 = new toolbox_exports.pkijs.CertificateChainValidationEngine({
-      trustedCerts: anchors,
-      certs: [
-        ...chain
-      ].reverse(),
-      checkDate: checkDate || chain[0].notBefore.value
-    });
-    const res = await engine2.verify();
-    if (!res.result) {
-      throw new Error("attestation certificate chain does not verify against a trusted root: " + res.resultMessage);
+    try {
+      await _CertManager.verifyCertChain(certs, roots || [
+        ...trustAnchorMap.values()
+      ], [], checkDate || chain[0].notBefore.value);
+    } catch (err) {
+      throw new Error("attestation certificate chain does not verify against a trusted root: " + err.message);
     }
     return true;
   }
@@ -53299,6 +53335,9 @@ async function parseAuthnrAttestationResponse(msg) {
 }
 async function parseAuthenticatorData(authnrDataArrayBuffer) {
   authnrDataArrayBuffer = coerceToArrayBuffer(authnrDataArrayBuffer, "authnrDataArrayBuffer");
+  if (authnrDataArrayBuffer.byteLength < 37) {
+    throw new Error("authnrDataArrayBuffer is too short: expected at least 37 bytes");
+  }
   const ret = /* @__PURE__ */ new Map();
   const authnrDataBuf = new DataView(authnrDataArrayBuffer);
   let offset = 0;
@@ -53321,11 +53360,17 @@ async function parseAuthenticatorData(authnrDataArrayBuffer) {
   const attestation = flagsSet.has("AT");
   const extensions2 = flagsSet.has("ED");
   if (attestation) {
+    if (authnrDataBuf.byteLength < offset + 18) {
+      throw new Error("authnrDataArrayBuffer is too short for attested credential data");
+    }
     ret.set("aaguid", authnrDataBuf.buffer.slice(offset, offset + 16));
     offset += 16;
     const credIdLen = authnrDataBuf.getUint16(offset, false);
     ret.set("credIdLen", credIdLen);
     offset += 2;
+    if (authnrDataBuf.byteLength < offset + credIdLen) {
+      throw new Error("authnrDataArrayBuffer is too short for credential ID");
+    }
     ret.set("credId", authnrDataBuf.buffer.slice(offset, offset + credIdLen));
     offset += credIdLen;
     const publicKey = new PublicKey();
@@ -53636,10 +53681,7 @@ var MdsEntry = class {
             newDesc.type = "pattern";
             descKey = "paDesc";
           }
-          newDesc.userVerification = desc.userVerificationMethod ? (desc.userVerificationMethod.match(/(\w+)_internal/) || [
-            "none",
-            "none"
-          ])[1] : uvToArr(desc.userVerification);
+          newDesc.userVerification = desc.userVerificationMethod ? desc.userVerificationMethod.replace(/_(?:internal|external)$/, "") : uvToArr(desc.userVerification);
           if (descKey) for (const key of Object.keys(desc[descKey])) {
             newDesc[key] = desc[descKey][key];
           }
@@ -53981,34 +54023,32 @@ async function packedValidateBasic() {
   if (algName === void 0) {
     throw new Error("packed attestation: unknown algorithm " + algName);
   }
-  const res = await validateSignature(this.clientData.get("rawClientDataJson"), this.authnrData.get("rawAuthnrData"), this.authnrData.get("sig"), hashAlg, this.authnrData.get("attCert"));
+  const attCert = new Certificate3(this.authnrData.get("attCert"));
+  const res = await validateSignature(this.clientData.get("rawClientDataJson"), this.authnrData.get("rawAuthnrData"), this.authnrData.get("sig"), hashAlg, attCert);
   if (!res) {
     throw new Error("packed attestation signature verification failed");
   }
   this.audit.journal.add("sig");
   this.audit.journal.add("alg");
-  await validateCerts(this.authnrData.get("attCert"), this.authnrData.get("aaguid"), this.authnrData.get("x5c"), this.audit);
+  await validateCerts(attCert, this.authnrData.get("aaguid"), this.authnrData.get("x5c"), this.audit);
   this.audit.info.set("attestation-type", "basic");
   this.audit.journal.add("fmt");
   return true;
 }
-async function validateSignature(rawClientData, authenticatorData, sig2, hashAlg, parsedAttCert) {
+async function validateSignature(rawClientData, authenticatorData, sig2, hashAlg, attCert) {
   const hash = await toolbox_exports.hashDigest(rawClientData);
   const clientDataHash = new Uint8Array(hash).buffer;
-  const attCertPem = abToPem("CERTIFICATE", parsedAttCert);
-  const cert = new Certificate3(attCertPem);
-  const publicKey = await cert.getPublicKey();
+  const publicKey = await attCert.getPublicKey();
   const verify = await toolbox_exports.verifySignature(publicKey, sig2, appendBuffer(authenticatorData, clientDataHash), hashAlg);
   return verify;
 }
-async function validateCerts(parsedAttCert, aaguid, x5c, audit) {
+async function validateCerts(attCert, aaguid, x5c, audit) {
   if (CertManager.getCerts().size === 0) {
     u2fRootCerts.forEach((cert) => CertManager.addCert(cert));
   }
-  const attCert = new Certificate3(coerceToBase64(parsedAttCert, "parsedAttCert"));
   const chain = [
     attCert,
-    ...x5c.map((cert) => coerceToBase64(cert, "x5c cert"))
+    ...x5c
   ];
   if (!await CertManager.verifyAttestationChain(chain)) {
     audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
@@ -54104,9 +54144,9 @@ async function fidoU2fValidateFn() {
   }
   this.audit.journal.add("x5c");
   if (CertManager.getCerts().size === 0) {
-    u2fRootCerts.forEach((cert2) => CertManager.addCert(cert2));
+    u2fRootCerts.forEach((cert) => CertManager.addCert(cert));
   }
-  const attCert = new Certificate3(coerceToBase64(parsedAttCert, "parsedAttCert"));
+  const attCert = new Certificate3(parsedAttCert);
   if (!await CertManager.verifyAttestationChain([
     attCert
   ])) {
@@ -54125,6 +54165,9 @@ async function fidoU2fValidateFn() {
   }
   const rpIdHash = this.authnrData.get("rpIdHash");
   const credId = this.authnrData.get("credId");
+  if (new Uint8Array(this.authnrData.get("aaguid")).some((byte) => byte !== 0)) {
+    throw new Error("U2F attestation: expected AAGUID to be zero");
+  }
   const rawClientData = this.clientData.get("rawClientDataJson");
   const clientDataHash = abToBuf(await toolbox_exports.hashDigest(abToBuf(rawClientData)));
   const x = coerceToArrayBuffer(jwk.x, "U2F public key x component");
@@ -54145,9 +54188,7 @@ async function fidoU2fValidateFn() {
     ...new Uint8Array(y2)
   ]);
   const sig2 = this.authnrData.get("sig");
-  const attCertPem = abToPem("CERTIFICATE", parsedAttCert);
-  const cert = new Certificate3(attCertPem);
-  const publicKey = await cert.getPublicKey();
+  const publicKey = await attCert.getPublicKey();
   const res = await toolbox_exports.verifySignature(publicKey, abToBuf(sig2), abToBuf(verificationData), "SHA-256");
   if (!res) {
     throw new Error("U2F attestation signature verification failed");
@@ -54209,7 +54250,7 @@ async function androidSafetyNetValidateFn() {
   this.authnrData.set("x5c", parsedJws.header.x5c);
   this.audit.journal.add("attCert");
   this.audit.journal.add("x5c");
-  const attCert = new Certificate3(coerceToBase64(parsedAttCert, "parsedAttCert"));
+  const attCert = new Certificate3(parsedAttCert);
   this.audit.info.set("organization-name", attCert.getSubject().get("organization-name"));
   this.audit.warning.set("attesation-not-validated", "android-safetynet is deprecated, its certificate chain is not validated");
   this.audit.info.set("attestation-type", "none");
@@ -54256,6 +54297,11 @@ function tpmParseFn(attStmt) {
   ret.set("pubArea", pubArea);
   return ret;
 }
+function ensureBytes(dv, offset, length, context) {
+  if (offset + length > dv.byteLength) {
+    throw new Error(`tpm attestation: ${context} is truncated`);
+  }
+}
 function parseCertInfo(certInfo) {
   if (!(certInfo instanceof ArrayBuffer)) {
     throw new Error("tpm attestation: expected certInfo to be ArrayBuffer");
@@ -54265,25 +54311,28 @@ function parseCertInfo(certInfo) {
   let ret;
   const ci = /* @__PURE__ */ new Map();
   ci.set("rawCertInfo", certInfo);
+  ensureBytes(dv, offset, 4, "certInfo");
   const magic = dv.getUint32(offset);
   if (magic !== 4283712327) {
     throw new Error("tpm attestation: certInfo had bad magic number: " + magic.toString(16));
   }
   ci.set("magic", magic);
   offset += 4;
+  ensureBytes(dv, offset, 2, "certInfo");
   const type = decodeStructureTag(dv.getUint16(offset));
   if (type !== "TPM_ST_ATTEST_CERTIFY") {
     throw new Error("tpm attestation: got wrong type. expected 'TPM_ST_ATTEST_CERTIFY' got: " + type);
   }
   ci.set("type", type);
   offset += 2;
-  ret = getTpm2bName(dv, offset);
+  ret = getTpm2bName(dv, offset, "certInfo");
   ci.set("qualifiedSignerHashType", ret.hashType);
   ci.set("qualifiedSigner", ret.nameHash);
   offset = ret.offset;
-  ret = getSizedElement(dv, offset);
+  ret = getSizedElement(dv, offset, "certInfo");
   ci.set("extraData", ret.buf);
   offset = ret.offset;
+  ensureBytes(dv, offset, 25, "certInfo");
   ci.set("clock", dv.buffer.slice(offset, offset + 8));
   offset += 8;
   ci.set("resetCount", dv.getUint32(offset));
@@ -54294,11 +54343,11 @@ function parseCertInfo(certInfo) {
   offset++;
   ci.set("firmwareVersion", dv.buffer.slice(offset, offset + 8));
   offset += 8;
-  ret = getTpm2bName(dv, offset);
+  ret = getTpm2bName(dv, offset, "certInfo");
   ci.set("nameHashType", ret.hashType);
   ci.set("name", ret.nameHash);
   offset = ret.offset;
-  ret = getTpm2bName(dv, offset);
+  ret = getTpm2bName(dv, offset, "certInfo");
   ci.set("qualifiedNameHashType", ret.hashType);
   ci.set("qualifiedName", ret.nameHash);
   offset = ret.offset;
@@ -54316,6 +54365,7 @@ function parsePubArea(pubArea) {
   let ret;
   const pa = /* @__PURE__ */ new Map();
   pa.set("rawPubArea", pubArea);
+  ensureBytes(dv, offset, 8, "pubArea");
   const type = algIdToStr(dv.getUint16(offset));
   pa.set("type", type);
   offset += 2;
@@ -54323,12 +54373,13 @@ function parsePubArea(pubArea) {
   offset += 2;
   pa.set("objectAttributes", decodeObjectAttributes(dv.getUint32(offset)));
   offset += 4;
-  ret = getSizedElement(dv, offset);
+  ret = getSizedElement(dv, offset, "pubArea");
   pa.set("authPolicy", ret.buf);
   offset = ret.offset;
   if (type === "TPM_ALG_ECC") {
     offset = parseEccParameters(dv, offset, pa);
   } else if (type === "TPM_ALG_RSA") {
+    ensureBytes(dv, offset, 10, "pubArea");
     pa.set("symmetric", algIdToStr(dv.getUint16(offset)));
     offset += 2;
     pa.set("scheme", algIdToStr(dv.getUint16(offset)));
@@ -54339,7 +54390,7 @@ function parsePubArea(pubArea) {
     if (exponent === 0) exponent = 65537;
     pa.set("exponent", exponent);
     offset += 4;
-    ret = getSizedElement(dv, offset);
+    ret = getSizedElement(dv, offset, "pubArea");
     pa.set("unique", ret.buf);
     offset = ret.offset;
   } else {
@@ -54351,19 +54402,23 @@ function parsePubArea(pubArea) {
   return pa;
 }
 function parseEccParameters(dv, offset, pa) {
+  ensureBytes(dv, offset, 2, "pubArea");
   const symmetric = algIdToStr(dv.getUint16(offset));
   if (symmetric !== "TPM_ALG_NULL") {
     throw new Error("tpm attestation: expected ECC symmetric to be TPM_ALG_NULL, got " + symmetric);
   }
   pa.set("symmetric", symmetric);
   offset += 2;
+  ensureBytes(dv, offset, 2, "pubArea");
   const scheme = algIdToStr(dv.getUint16(offset));
   pa.set("scheme", scheme);
   offset += 2;
   if (scheme !== "TPM_ALG_NULL") {
+    ensureBytes(dv, offset, 2, "pubArea");
     pa.set("schemeHashAlg", algIdToStr(dv.getUint16(offset)));
     offset += 2;
   }
+  ensureBytes(dv, offset, 2, "pubArea");
   const curveId = dv.getUint16(offset);
   const curve = tpmEccCurves[curveId];
   if (curve === void 0) {
@@ -54371,17 +54426,19 @@ function parseEccParameters(dv, offset, pa) {
   }
   pa.set("curve", curve);
   offset += 2;
+  ensureBytes(dv, offset, 2, "pubArea");
   const kdf2 = algIdToStr(dv.getUint16(offset));
   pa.set("kdf", kdf2);
   offset += 2;
   if (kdf2 !== "TPM_ALG_NULL") {
+    ensureBytes(dv, offset, 2, "pubArea");
     pa.set("kdfHashAlg", algIdToStr(dv.getUint16(offset)));
     offset += 2;
   }
-  let ret = getSizedElement(dv, offset);
+  let ret = getSizedElement(dv, offset, "pubArea");
   pa.set("x", ret.buf);
   offset = ret.offset;
-  ret = getSizedElement(dv, offset);
+  ret = getSizedElement(dv, offset, "pubArea");
   pa.set("y", ret.buf);
   return ret.offset;
 }
@@ -54480,9 +54537,11 @@ function decodeObjectAttributes(oa) {
   }
   return ret;
 }
-function getSizedElement(dv, offset) {
+function getSizedElement(dv, offset, context = "TPM2B element") {
+  ensureBytes(dv, offset, 2, context);
   const size = dv.getUint16(offset);
   offset += 2;
+  ensureBytes(dv, offset, size, context);
   const buf = dv.buffer.slice(offset, offset + size);
   dv = new DataView(buf);
   offset += size;
@@ -54493,8 +54552,8 @@ function getSizedElement(dv, offset) {
     offset
   };
 }
-function getTpm2bName(dvIn, oIn) {
-  const { offset, dv } = getSizedElement(dvIn, oIn);
+function getTpm2bName(dvIn, oIn, context = "TPM2B_NAME") {
+  const { offset, dv } = getSizedElement(dvIn, oIn, context);
   if (dv.byteLength < 2) {
     return {
       hashType: void 0,
@@ -54607,19 +54666,17 @@ async function tpmValidateFn() {
   this.audit.journal.add("pubArea");
   const sig2 = this.authnrData.get("sig");
   const rawCertInfo = certInfo.get("rawCertInfo");
-  const attCertPem = abToPem("CERTIFICATE", parsedAttCert);
-  const cert = new Certificate3(attCertPem);
-  const publicKey = await cert.getPublicKey();
+  const attCert = new Certificate3(parsedAttCert);
+  const publicKey = await attCert.getPublicKey();
   const res = await toolbox_exports.verifySignature(publicKey, sig2, abToBuf(rawCertInfo), alg.hashAlg);
   if (!res) {
     throw new Error("TPM attestation signature verification failed");
   }
   this.audit.journal.add("sig");
   this.audit.journal.add("certInfo");
-  const attCert = new Certificate3(coerceToBase64(parsedAttCert, "parsedAttCert"));
   const chain = [
     attCert,
-    ...this.authnrData.get("x5c").map((cert2) => coerceToBase64(cert2, "x5c cert"))
+    ...this.authnrData.get("x5c")
   ];
   if (!await CertManager.verifyAttestationChain(chain)) {
     this.audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
@@ -54727,7 +54784,7 @@ async function appleValidateFn() {
   const clientDataHashBuf = new Uint8Array(clientDataHash);
   const nonceToHash = appendBuffer(rawAuthnrDataBuf, clientDataHashBuf);
   const nonce = await toolbox_exports.hashDigest(nonceToHash);
-  const credCert = new Certificate3(coerceToBase64(parsedCredCert, "parsedCredCert"));
+  const credCert = new Certificate3(parsedCredCert);
   this.audit.journal.add("credCert");
   const extensions2 = credCert.getExtensions();
   let expectedNonce;
@@ -54758,7 +54815,7 @@ async function appleValidateFn() {
   }
   const chain = [
     credCert,
-    ...this.authnrData.get("x5c").map((cert) => coerceToBase64(cert, "apple x5c cert"))
+    ...this.authnrData.get("x5c")
   ];
   if (!await CertManager.verifyAttestationChain(chain, [
     appleWebAuthnRootCert
