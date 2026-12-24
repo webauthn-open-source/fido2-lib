@@ -45,7 +45,7 @@
     
     <section>
         <article>
-            <pre class="prettyprint source linenums"><code>import { ab2str, arrayBufferEquals, coerceToArrayBuffer, isPem, pemToBase64, tools } from "./utils.js";
+            <pre class="prettyprint source linenums"><code>import { ab2str, arrayBufferEquals, coerceToArrayBuffer, coerceToBase64, isPem, pemToBase64, tools } from "./utils.js";
 
 class Certificate {
 	constructor(cert) {
@@ -59,7 +59,8 @@ class Certificate {
 
 		if (isPem(cert)) {
 			cert = pemToBase64(cert);
-		} else if (decoded &amp;&amp; isPem(decoded)) {
+		} else if (decoded &amp;&amp; decoded.trimStart().startsWith("-----BEGIN ") &amp;&amp; isPem(decoded)) {
+			// base64 encoded PEM
 			cert = pemToBase64(decoded);
 		}
 
@@ -577,12 +578,51 @@ class CRL {
 	}
 }
 
+const MAX_ATTESTATION_CHAIN_LENGTH = 10;
+
+async function isIssuedBy(cert, issuer) {
+	if (!cert.issuer.isEqual(issuer.subject)) return false;
+	try {
+		return await cert.verify(issuer);
+	} catch (_err) {
+		return false;
+	}
+}
+
+/**
+ * Finds the shortest path from the first certificate to one issued by a trust anchor.
+ *
+ * @private
+ */
+async function findCertPath(certs, anchors) {
+	const paths = [[certs[0]]];
+	let unused = certs.slice(1);
+	for (const path of paths) {
+		const last = path[path.length - 1];
+		for (const anchor of anchors) {
+			if (await isIssuedBy(last, anchor)) return path;
+		}
+
+		const remaining = [];
+		for (const cert of unused) {
+			if (await isIssuedBy(last, cert)) paths.push([...path, cert]);
+			else remaining.push(cert);
+		}
+		unused = remaining;
+	}
+
+	throw new Error("No valid certificate paths found");
+}
+
 const certMap = new Map();
+// common names aren't unique, so trust anchors are kept by their DER encoding
+const trustAnchorMap = new Map();
 class CertManager {
 	static addCert(certBuf) {
 		const cert = new Certificate(certBuf);
 		const commonName = cert.getCommonName();
 		certMap.set(commonName, cert);
+		trustAnchorMap.set(coerceToBase64(cert._cert.toSchema().toBER(false), "certificate"), cert);
 
 		return true;
 	}
@@ -602,6 +642,7 @@ class CertManager {
 
 	static removeAll() {
 		certMap.clear();
+		trustAnchorMap.clear();
 	}
 
 	static async verifyCertChain(certs, roots, crls, checkDate) {
@@ -648,9 +689,10 @@ class CertManager {
 		});
 
 		// certs are leaf first (x5c order), pkijs treats the last cert as the leaf
+		const path = await findCertPath(certs, roots);
 		const chain = new tools.pkijs.CertificateChainValidationEngine({
 			trustedCerts: roots,
-			certs: certs.reverse(),
+			certs: path.reverse(),
 			crls,
 			checkDate: checkDate || new Date(),
 		});
@@ -670,7 +712,7 @@ class CertManager {
 	 * signatures, so a certificate that only copies a trusted root's name is rejected.
 	 *
 	 * @param {Array} certs Attestation certificate first, followed by the rest of x5c
-	 * @param {Array} [roots] Trust anchors, defaults to the certificates in the CertManager
+	 * @param {Array} [roots] Trust anchors, defaults to all certificates added to the CertManager
 	 * @param {Date} [checkDate] Date the chain has to be valid at, defaults to the issuance of the
 	 *   attestation certificate. The attestation signature already covers the registration's challenge,
 	 *   so an attestation certificate that expired since does not make the attestation stale.
@@ -679,9 +721,13 @@ class CertManager {
 	 * @throws {Error} if a trust anchor issued a certificate in the chain but the chain does not verify
 	 */
 	static async verifyAttestationChain(certs, roots, checkDate) {
+		if (certs.length > MAX_ATTESTATION_CHAIN_LENGTH) {
+			throw new Error("attestation certificate chain is too long");
+		}
+
 		const toPkijs = (cert) => (cert instanceof Certificate ? cert : new Certificate(cert))._cert;
 		const chain = certs.map(toPkijs);
-		const anchors = (roots || [...certMap.values()]).map(toPkijs);
+		const anchors = (roots || [...trustAnchorMap.values()]).map(toPkijs);
 
 		// metadata sometimes lists the attestation certificate itself as the trust anchor
 		const der = (cert) => cert.toSchema().toBER(false);
@@ -695,15 +741,10 @@ class CertManager {
 			return false;
 		}
 
-		// certs are leaf first (x5c order), pkijs treats the last cert as the leaf
-		const engine = new tools.pkijs.CertificateChainValidationEngine({
-			trustedCerts: anchors,
-			certs: [...chain].reverse(),
-			checkDate: checkDate || chain[0].notBefore.value,
-		});
-		const res = await engine.verify();
-		if (!res.result) {
-			throw new Error("attestation certificate chain does not verify against a trusted root: " + res.resultMessage);
+		try {
+			await CertManager.verifyCertChain(certs, roots || [...trustAnchorMap.values()], [], checkDate || chain[0].notBefore.value);
+		} catch (err) {
+			throw new Error("attestation certificate chain does not verify against a trusted root: " + err.message);
 		}
 
 		return true;
@@ -729,7 +770,7 @@ export { Certificate, CertManager, CRL, helpers };
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 05 2026 09:40:01 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 19:08:46 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
