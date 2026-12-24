@@ -105,10 +105,10 @@ jobs:
         shell: bash
         run: |
           set +e
-          npm publish 2>&1 | tee npm-publish.log
+          npm publish 2>&1 | tee "$RUNNER_TEMP/npm-publish.log"
           status=${PIPESTATUS[0]}
           set -e
-          if [ "$status" -ne 0 ] && grep -q "You cannot publish over the previously published versions" npm-publish.log; then
+          if [ "$status" -ne 0 ] && grep -q "You cannot publish over the previously published versions" "$RUNNER_TEMP/npm-publish.log"; then
             echo "::warning title=npm publish skipped::Version ${{ steps.package_version.outputs.current-version }} is already published on npm"
             exit 0
           fi
