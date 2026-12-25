@@ -7,7 +7,7 @@ import * as chaiAsPromised from "chai-as-promised";
 import { coerceToArrayBuffer, tools } from "../lib/main.js";
 
 // Test subject
-import { parseAttestationObject, parseAuthenticatorData } from "../lib/main.js";
+import { parseAttestationObject, parseAuthenticatorData, parseAuthnrAttestationResponse } from "../lib/main.js";
 
 chai.use(chaiAsPromised.default);
 const { assert } = chai;
@@ -192,6 +192,37 @@ describe("bad authenticatorData", function() {
 	it("RFU4 set");
 	it("RFU5 set");
 	it("publicKey is random bytes"); // priority
+});
+
+describe("CBOR tags", function() {
+	const cbor = (value) => [...tools.cbor.encode(value)];
+	const authData = (flags, ...rest) => [...new Uint8Array(32), flags, 0, 0, 0, 0, ...rest];
+	const attestationObject = (attStmt, authDataItem) => Uint8Array.from([
+		0xa3, ...cbor("fmt"), ...cbor("packed"), ...cbor("attStmt"), ...attStmt, ...cbor("authData"), ...authDataItem,
+	]).buffer;
+	const tagged = [0xc1, 0x00];
+	const notAllowed = "CBOR tag 1 is not allowed";
+
+	it("are rejected in the attestation statement", async function() {
+		const badAlg = attestationObject([0xa1, ...cbor("alg"), ...tagged], [0x40]);
+		const message = "couldn't parse attestationObject CBOR";
+		await assert.isRejected(parseAttestationObject(badAlg), TypeError, message);
+		await assert.isRejected(parseAuthnrAttestationResponse({ response: { attestationObject: badAlg } }), TypeError, message);
+	});
+	it("are rejected in the credential public key", async function() {
+		const credential = [...new Uint8Array(16), 0, 1, 0, 0xa1, 0x01, ...tagged];
+		await assert.isRejected(parseAuthenticatorData(Uint8Array.from(authData(0x41, ...credential)).buffer), Error, notAllowed);
+	});
+	it("are rejected in extensions", async function() {
+		const extensions = [0xa1, ...cbor("ext"), ...tagged];
+		await assert.isRejected(parseAuthenticatorData(Uint8Array.from(authData(0x81, ...extensions)).buffer), Error, notAllowed);
+	});
+	it("are accepted when they only mark a Uint8Array", async function() {
+		const attStmt = [0xa2, ...cbor("alg"), 0x26, ...cbor("sig"), 0xd8, 0x40, 0x41, 0x00];
+		const parsed = await parseAttestationObject(attestationObject(attStmt, [0xd8, 0x40, 0x58, 37, ...authData(0x01)]));
+		assert.strictEqual(parsed.get("sig").byteLength, 1);
+		assert.strictEqual(parsed.get("rawAuthnrData").byteLength, 37);
+	});
 });
 
 describe("bad signature", function() {
