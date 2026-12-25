@@ -33,9 +33,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
         node-version: [24.x, 26.x]
-    steps:
+    steps: &test_node_steps
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -48,6 +48,16 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  # Separate from test_node, so that neither a failed nor a queued macOS job holds up a release
+  test_node_macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [24.x, 26.x]
+    steps: *test_node_steps
 
   release:
     if: github.ref == 'refs/heads/master' && needs.test_node.result == 'success' && needs.test_deno.result == 'success'
