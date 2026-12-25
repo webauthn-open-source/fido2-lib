@@ -23,6 +23,7 @@ __export(utils_exports, {
   isPositiveInteger: () => isPositiveInteger,
   jsObjectToB64: () => jsObjectToB64,
   pemToBase64: () => pemToBase64,
+  rejectCborTags: () => rejectCborTags,
   str2ab: () => str2ab,
   tools: () => toolbox_exports
 });
@@ -51883,7 +51884,9 @@ var PublicKey = class {
     const coseAb = coerceToArrayBuffer(cose, "coseToJwk");
     let parsedCose;
     try {
-      toolbox_exports.cbor.decodeMultiple(new Uint8Array(coseAb), (cborObject) => {
+      const coseBytes = new Uint8Array(coseAb);
+      rejectCborTags(coseBytes);
+      toolbox_exports.cbor.decodeMultiple(coseBytes, (cborObject) => {
         parsedCose = cborObject;
         return false;
       });
@@ -52543,6 +52546,26 @@ function pemToBase64(pem) {
   let pemArr = pem.split("\n");
   pemArr = pemArr.slice(1, pemArr.length - 1);
   return pemArr.join("");
+}
+function rejectCborTags(bytes) {
+  let i = 0;
+  while (i < bytes.length) {
+    const majorType = bytes[i] >> 5;
+    const info = bytes[i++] & 31;
+    let argument = info;
+    if (info >= 24 && info <= 27) {
+      argument = 0;
+      for (let n = 1 << info - 24; n > 0; n--) {
+        argument = argument * 256 + bytes[i++];
+      }
+    }
+    if ((majorType === 2 || majorType === 3) && info < 28) {
+      i += argument;
+    }
+    if (majorType === 6 && argument !== 64) {
+      throw new Error("CBOR tag " + argument + " is not allowed");
+    }
+  }
 }
 
 // lib/validator.js
@@ -53254,7 +53277,9 @@ async function parseAttestationObject(attestationObject) {
   attestationObject = coerceToArrayBuffer(attestationObject, "attestationObject");
   let parsed;
   try {
-    parsed = toolbox_exports.cbor.decode(new Uint8Array(attestationObject));
+    const attestationBytes = new Uint8Array(attestationObject);
+    rejectCborTags(attestationBytes);
+    parsed = toolbox_exports.cbor.decode(attestationBytes);
   } catch (_err) {
     throw new TypeError("couldn't parse attestationObject CBOR");
   }
@@ -53298,7 +53323,9 @@ async function parseAuthnrAttestationResponse(msg) {
   attestationObject = coerceToArrayBuffer(attestationObject, "attestationObject");
   let parsed;
   try {
-    parsed = toolbox_exports.cbor.decode(new Uint8Array(attestationObject));
+    const attestationBytes = new Uint8Array(attestationObject);
+    rejectCborTags(attestationBytes);
+    parsed = toolbox_exports.cbor.decode(attestationBytes);
   } catch (_err) {
     throw new TypeError("couldn't parse attestationObject CBOR");
   }
@@ -53380,7 +53407,9 @@ async function parseAuthenticatorData(authnrDataArrayBuffer) {
     ret.set("credentialPublicKeyPem", await publicKey.toPem());
   }
   if (extensions2) {
-    const cborObjects = toolbox_exports.cbor.decodeMultiple(new Uint8Array(authnrDataBuf.buffer.slice(offset, authnrDataBuf.buffer.byteLength)));
+    const cborBytes = new Uint8Array(authnrDataBuf.buffer.slice(offset, authnrDataBuf.buffer.byteLength));
+    rejectCborTags(cborBytes);
+    const cborObjects = toolbox_exports.cbor.decodeMultiple(cborBytes);
     if (attestation) {
       cborObjects.shift();
     }
