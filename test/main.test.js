@@ -109,7 +109,7 @@ describe("Fido2Lib", function() {
 
 		it("has default timeout", function() {
 			const fs = new Fido2Lib();
-			assert.strictEqual(fs.config.timeout, 60000);
+			assert.strictEqual(fs.config.timeout, 300000);
 		});
 
 		it("throws on bad timeout", function() {
@@ -245,7 +245,7 @@ describe("Fido2Lib", function() {
 
 		it("can config defautl attestation", function() {
 			const fs = new Fido2Lib();
-			assert.strictEqual(fs.config.attestation, "direct");
+			assert.strictEqual(fs.config.attestation, "none");
 		});
 
 		it("throws on bad attestation string", function() {
@@ -440,7 +440,7 @@ describe("Fido2Lib", function() {
 		it("returns a timeout", function() {
 			return serv.attestationOptions().then((opts) => {
 				assert.isNumber(opts.timeout);
-				assert.strictEqual(opts.timeout, 60000);
+				assert.strictEqual(opts.timeout, 300000);
 			});
 		});
 
@@ -915,7 +915,25 @@ describe("Fido2Lib", function() {
 			});
 		});
 
-		it("validates a credential request with 'u2f' attestation");
+		Object.entries({
+			"fido-u2f": [h.lib.makeCredentialAttestationU2fResponse, {
+				challenge: "Vu8uDqnkwOjd83KLj6Scn2BgFNLFbGR7Kq_XJJwQnnatztUR7XIBL7K8uMPCIaQmKw1MCVQ5aazNJFk7NakgqA",
+				origin: "https://localhost:8443",
+				factor: "either",
+			}],
+			"packed": [h.lib.makeCredentialAttestationPackedResponse, {
+				challenge: "uVX88IgRa0SSrMIRT_q7cRcdfgfRBxCgn_pkpUAnXJK2zOb307wd1OLXQ0AuNaMtBR3amk6HYzp-_VxJTPpwGw",
+				origin: "https://webauthn.org",
+				factor: "either",
+			}],
+		}).forEach(([fmt, [response, expectations]]) => {
+			it(`validates a credential request with '${fmt}' attestation that was not requested`, async function() {
+				const res = await serv.attestationResult(response, expectations);
+				assert.instanceOf(res, Fido2AttestationResult);
+				assert.strictEqual(res.authnrData.get("fmt"), fmt);
+				assert.strictEqual(res.audit.info.get("attestation-type"), "basic");
+			});
+		});
 
 		it("validates a packed credential that has self attestation", async function() {
 			const expectations = {
@@ -1261,7 +1279,7 @@ describe("Fido2Lib", function() {
 		it("returns a challenge", function() {
 			return serv.assertionOptions().then((chal) => {
 				assert.isNumber(chal.timeout);
-				assert.strictEqual(chal.timeout, 60000);
+				assert.strictEqual(chal.timeout, 300000);
 				assert.instanceOf(chal.challenge, ArrayBuffer);
 				assert.strictEqual(chal.challenge.byteLength, 64);
 			});
@@ -1344,6 +1362,46 @@ describe("Fido2Lib", function() {
 					"expected authenticatorResidentKey to be 'required', 'preferred', or 'discouraged', got: " + authenticatorResidentKey,
 				);
 			});
+		});
+	});
+
+	describe("timeout and attestation options", function() {
+		const optionsOf = async (opts) => {
+			const serv = new Fido2Lib(opts);
+			return [await serv.attestationOptions(), await serv.assertionOptions()];
+		};
+
+		it("sets the default attestation only for a registration", async function() {
+			const [creation, request] = await optionsOf();
+			assert.strictEqual(creation.attestation, "none");
+			assert.notProperty(request, "attestation");
+		});
+
+		[undefined, null, "", false, 0].forEach((attestation) => {
+			it(`uses the default for attestation ${JSON.stringify(attestation)}`, async function() {
+				assert.strictEqual((await optionsOf({ attestation }))[0].attestation, "none");
+			});
+		});
+
+		["direct", "indirect"].forEach((attestation) => {
+			it(`passes on attestation '${attestation}'`, async function() {
+				const [creation, request] = await optionsOf({ attestation });
+				assert.strictEqual(creation.attestation, attestation);
+				assert.notProperty(request, "attestation");
+			});
+		});
+
+		it("passes on an explicit timeout", async function() {
+			for (const timeout of [0, 60000, 600000]) {
+				assert.deepEqual((await optionsOf({ timeout })).map((opts) => opts.timeout), [timeout, timeout]);
+			}
+		});
+
+		it("uses the default timeout only for undefined", async function() {
+			assert.deepEqual((await optionsOf({ timeout: undefined })).map((opts) => opts.timeout), [300000, 300000]);
+			for (const timeout of [null, "", false]) {
+				assert.throws(() => new Fido2Lib({ timeout }), TypeError, "expected timeout to be number");
+			}
 		});
 	});
 
