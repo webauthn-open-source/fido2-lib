@@ -52,7 +52,7 @@ const main = async () => {
 	//     }
 	//   ],
 	//   "challenge": "hF6cDwH8Xy6uAkp2ivBIL9Fla4_HNptF5nbtxfHpz2sajVvU4GIHUzY43zIGnU2AGARQp0tD-aiaU3Zecw4ocA",
-	//   "timeout": 60000,
+	//   "timeout": 300000,
 	//   "rpId": "example.com",
 	//   "userVerification": "preferred",
 	//   "extensions": {

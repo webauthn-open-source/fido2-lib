@@ -136,7 +136,12 @@ declare module "fido2-lib" {
     factor: Factor;
     userVerification?: UserVerification;
     mediation?: Mediation;
+    /**
+     * Whether the credential may be used in an iframe that is not same-origin with its ancestors.
+     * If neither this nor `topOrigin` is set, such responses are rejected.
+     */
     crossOrigin?: boolean;
+    /** The origin(s) of the top-level pages that may embed the iframe. Implies that cross-origin use is allowed. */
     topOrigin?: string | string[];
   }
 
@@ -220,7 +225,12 @@ declare module "fido2-lib" {
      * `authnrData.get("flags").has("BS")` tells whether the credential is currently backed up.
      */
     backupEligible?: boolean;
+    /**
+     * Whether the credential may be used in an iframe that is not same-origin with its ancestors.
+     * If neither this nor `topOrigin` is set, such responses are rejected.
+     */
     crossOrigin?: boolean;
+    /** The origin(s) of the top-level pages that may embed the iframe. Implies that cross-origin use is allowed. */
     topOrigin?: string | string[];
   }
 

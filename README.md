@@ -32,6 +32,8 @@ For working examples see [OWASP Single Sign-On](https://github.com/OWASP/SSO_Pro
 * Support for multiple simultaneous metadata services (e.g. FIDO MDS 1-3)
 * Crypto families: ECDSA, RSA, EdDSA (Ed25519)
 * x509 cert parsing, support for FIDO-related extensions, and NIST Public Key Interoperability Test Suite (PKITS) chain validation (from [pki.js](https://github.com/PeculiarVentures/PKI.js/))
+* Passkeys: discoverable credentials, automatic passkey upgrades (`mediation: "conditional"`), and backup flags
+* Accepts the result of the browser's `credential.toJSON()` directly
 * Returns parsed and validated data, along with extra audit data for risk engines
 * Support both CommonJS (`require`) and ESM (`import`) natively
 
@@ -59,7 +61,7 @@ import { Fido2Lib } from "fido2-lib";
 Import the npm package directly:
 
 ```ts
-import { Fido2Lib } from "npm:fido2-lib@4";
+import { Fido2Lib } from "npm:fido2-lib@5";
 ```
 
 Or add it to your project, then import it from `"fido2-lib"` as in Node:
@@ -83,7 +85,7 @@ The versions on `deno.land/x` are no longer updated.
 // could also use one or more of the options below,
 // which just makes the options calls easier later on:
 const f2l = new Fido2Lib({
-    timeout: 42,
+    timeout: 300000,
     rpId: "example.com",
     rpName: "ACME",
     rpIcon: "https://example.com/logo.png",
@@ -91,55 +93,68 @@ const f2l = new Fido2Lib({
     attestation: "none",
     cryptoParams: [-7, -257, -8],
     authenticatorAttachment: "platform",
-    authenticatorRequireResidentKey: false,
+    authenticatorResidentKey: "preferred",
     authenticatorUserVerification: "required"
 });
 ```
 
 **Registration:**
 ``` js
-const registrationOptions = await f2l.attestationOptions();
+const registrationOptions = await f2l.attestationOptions({
+    user: {
+        id: "dXNlci0xMjM0", // base64url or ArrayBuffer, without personal data like an email address
+        name: "jane@example.com",
+        displayName: "Jane"
+    }
+});
 
-// make sure to add registrationOptions.user.id and registrationOptions.user.name
 // save the challenge in the session information...
+// the challenge and all ids are ArrayBuffers, encode them as base64url to store or send them,
+// e.g. with `coerceToBase64Url(registrationOptions.challenge, "challenge")` from this package...
 // send registrationOptions to client and pass them in to `navigator.credentials.create()`...
 // get response back from client (clientAttestationResponse)
 
 const attestationExpectations = {
     challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
-    origin: "https://localhost:8443",
-    factor: "either"
+    origin: "https://example.com",
+    factor: "first"
 };
 const regResult = await f2l.attestationResult(clientAttestationResponse, attestationExpectations); // will throw on error
 
 // registration complete!
-// save publicKey and counter from regResult to user's info for future authentication calls
+// save these values to the user's info for future authentication calls:
+const credentialId = regResult.authnrData.get("credId"); // ArrayBuffer
+const publicKey = regResult.authnrData.get("credentialPublicKeyPem");
+const counter = regResult.authnrData.get("counter");
 ```
 
 **Authentication:**
 ``` js
-const authnOptions = await f2l.assertionOptions();
+// optional: limit the login to the credentials of a known user
+const allowCredentials = [{
+    id: "lTqW8H/lHJ4yT0nLOvsvKgcyJCeO8LdUjG5vkXpgO2b0XfyjLMejRvW5oslZtA4B/GgkO/qhTgoBWSlDqCng4Q==",
+    type: "public-key",
+    transports: ["internal"]
+}];
+const authnOptions = await f2l.assertionOptions({ allowCredentials });
 
-// add allowCredentials to limit the number of allowed credential for the authentication process. For further details refer to webauthn specs: (https://www.w3.org/TR/webauthn-2/#dom-publickeycredentialrequestoptions-allowcredentials).
 // save the challenge in the session information...
+// the challenge and all ids are ArrayBuffers, encode them as base64url to store or send them,
+// e.g. with `coerceToBase64Url(authnOptions.challenge, "challenge")` from this package...
 // send authnOptions to client and pass them in to `navigator.credentials.get()`...
 // get response back from client (clientAssertionResponse)
 
 const assertionExpectations = {
-    // Remove the following comment if allowCredentials has been added into authnOptions so the credential received will be validate against allowCredentials array.
-    // allowCredentials: [{
-    //     id: "lTqW8H/lHJ4yT0nLOvsvKgcyJCeO8LdUjG5vkXpgO2b0XfyjLMejRvW5oslZtA4B/GgkO/qhTgoBWSlDqCng4Q==",
-    //     type: "public-key",
-    //     transports: ["usb"]
-    // }],
+    allowCredentials, // only if it was passed to assertionOptions
     challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
-    origin: "https://localhost:8443",
-    factor: "either",
+    origin: "https://example.com",
+    factor: "first",
     publicKey: "-----BEGIN PUBLIC KEY-----\n" +
         "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERez9aO2wBAWO54MuGbEqSdWahSnG\n" +
         "MAg35BCNkaE3j8Q+O/ZhhKqTeIKm7El70EG6ejt4sg1ZaoQ5ELg8k3ywTg==\n" +
         "-----END PUBLIC KEY-----\n",
-    prevCounter: 362
+    prevCounter: 362,
+    userHandle: "dXNlci0xMjM0" // required: the user.id from the registration, compared if the client returns one
 };
 const authnResult = await f2l.assertionResult(clientAssertionResponse, assertionExpectations); // will throw on error
 
@@ -148,12 +163,15 @@ const authnResult = await f2l.assertionResult(clientAssertionResponse, assertion
 
 For a real-life example, refer to [OWASP Single Sign-On](https://github.com/OWASP/SSO_Project).
 
+## Upgrading
+
+If you are upgrading from an older major version, see [Breaking changes](https://github.com/webauthn-open-source/fido2-lib/blob/master/BREAKING_CHANGES.md) for who is affected and what to do.
 
 ## Contributing
 
 #### Setting up the environment
 
-It's recommended to have both Deno (>=1.20) and Node 16-18 available to be able to run all checks and tests.
+It's recommended to have both Deno 2 and Node.js 24 or 26 available to be able to run all checks and tests.
 
 ### Before committing
 
@@ -163,7 +181,7 @@ See [package.json](/package.json) for available npm scripts, and [deno.jsonc](/d
 
 Make sure to add tests if you add new features.
 
-**Important:** Do not stage/commit `dist/main.js` and `dist/main.cjs`. These are generated and committed automatically by the CI-pipeline.
+**Important:** Do not stage/commit `dist/main.js` and `dist/main.browser.js`. These are generated and committed automatically by the CI-pipeline.
 
 ### Dependencies
 
