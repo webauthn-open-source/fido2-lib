@@ -318,6 +318,39 @@ describe("MdsCollection", function() {
 			await assert.isRejected(mc.addToc(rs256Toc, undefined, undefined, checkDate), Error, "No valid certificate paths found");
 		});
 
+		it("stays empty if the first TOC is rejected", async function() {
+			await assert.isRejected(mc.addToc(rs256Toc, undefined, undefined, checkDate), Error, "No valid certificate paths found");
+			assert.isNull(mc.getToc());
+
+			const { entries } = JSON.parse(new TextDecoder().decode(coerceToArrayBuffer(payload, "payload")));
+			mc.addEntry(jsObjectToB64(entries[0]));
+			await assert.isRejected(mc.validate(), Error, "add MDS TOC before attempting to validate MDS collection");
+		});
+
+		it("keeps the loaded TOC if a later one is rejected", async function() {
+			const toc = await mc.addToc(rs256Toc, signerRoot, undefined, checkDate);
+			await assert.isRejected(mc.addToc(h.mds.mds2TocJwt, signerRoot, undefined, h.mds.mds2CheckDate), Error, "No valid certificate paths found");
+			assert.strictEqual(mc.getToc(), toc);
+
+			toc.entries.forEach((entry) => mc.addEntry(jsObjectToB64(entry)));
+			await mc.validate();
+			toc.entries.forEach(({ aaguid }) => assert.instanceOf(mc.findEntry(aaguid), MdsEntry));
+		});
+
+		it("does not store a TOC without entries", async function() {
+			// self-signed certificate with a new key, so that the TOC can be signed here
+			const { privateKey, publicKey } = await tools.webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+			const cert = tools.pkijs.Certificate.fromBER(coerceToArrayBuffer(signerRoot, "root"));
+			await cert.subjectPublicKeyInfo.importKey(publicKey);
+			await cert.sign(privateKey, "SHA-256");
+			const root = tools.base64.fromArrayBuffer(cert.toSchema(true).toBER());
+
+			const content = [{ alg: "ES256", x5c: [root] }, { no: 1 }].map((part) => coerceToBase64Url(str2ab(JSON.stringify(part)), "part")).join(".");
+			const sig = await tools.webcrypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, str2ab(content));
+			await assert.isRejected(mc.addToc(content + "." + coerceToBase64Url(sig, "sig"), root, undefined, checkDate), TypeError, "reading 'some'");
+			assert.isNull(mc.getToc());
+		});
+
 		for (const userVerificationDetails of [null, false, {}, "none", [null]]) {
 			it(`throws if userVerificationDetails is ${JSON.stringify(userVerificationDetails)}`, function() {
 				const { metadataStatement } = JSON.parse(new TextDecoder().decode(coerceToArrayBuffer(payload, "payload"))).entries[1];
