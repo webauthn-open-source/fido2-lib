@@ -2410,7 +2410,7 @@ describe("Fido2Lib", function() {
 		const withTop = (topOrigin, crossOrigin = true) => JSON.stringify({ crossOrigin, topOrigin }).slice(1, -1);
 
 		for (const [name, run] of Object.entries(ceremonies)) {
-			async function accepts(members, expectations, clientDataFields, warns = false) {
+			async function accepts(members, expectations, clientDataFields) {
 				const res = await run(members, expectations);
 				assert.isTrue(res.audit.complete);
 				for (const field of ["crossOrigin", "topOrigin"]) {
@@ -2418,10 +2418,9 @@ describe("Fido2Lib", function() {
 					assert.strictEqual(res.clientData.get(field), clientDataFields[field]);
 					assert.strictEqual(res.audit.journal.has(field), field in clientDataFields);
 				}
-				assert.strictEqual(res.audit.warning.has("cross-origin"), warns);
 			}
 
-			it(`accepts a same-origin ${name} with any expectation and without a warning`, async function() {
+			it(`accepts a same-origin ${name} with any expectation`, async function() {
 				for (const expectations of [{}, { crossOrigin: false }, { crossOrigin: true }, { topOrigin: partner }]) {
 					await accepts("", expectations, {});
 					await accepts('"crossOrigin":false', expectations, { crossOrigin: false });
@@ -2438,8 +2437,8 @@ describe("Fido2Lib", function() {
 				["an unparsable topOrigin", withTop("not an origin"), { crossOrigin: true, topOrigin: "not an origin" }],
 			].forEach(([desc, members, fields]) => {
 				it(`handles a cross-origin ${name} with ${desc}`, async function() {
-					await accepts(members, {}, fields, true);
 					await accepts(members, { crossOrigin: true }, fields);
+					await assert.isRejected(run(members, {}), Error, notExpected);
 					await assert.isRejected(run(members, { crossOrigin: false }), Error, notExpected);
 
 					for (const expectations of [{ topOrigin: partner }, { topOrigin: [other, partner] }, { crossOrigin: true, topOrigin: partner }]) {
@@ -2485,9 +2484,55 @@ describe("Fido2Lib", function() {
 				await assert.isRejected(run(`${withTop(other)},${proto}`, { topOrigin: partner }), Error, mismatch);
 			});
 
+			it(`allows a cross-origin ${name} only if it is expected`, async function() {
+				const allowed = [{ crossOrigin: true }, { crossOrigin: true, topOrigin: undefined }];
+				const allowedTop = [{ topOrigin: partner }, { topOrigin: [other, partner] }, { crossOrigin: undefined, topOrigin: partner }, { crossOrigin: true, topOrigin: partner }];
+				const wrongTop = [{ topOrigin: other }, { topOrigin: [other] }, { crossOrigin: true, topOrigin: other }];
+				const denied = [{}, { crossOrigin: undefined }, { crossOrigin: undefined, topOrigin: undefined }, { crossOrigin: false }, { crossOrigin: false, topOrigin: undefined }];
+
+				for (const crossOrigin of [undefined, null, false, true]) {
+					for (const topOrigin of [undefined, null, partner]) {
+						const members = JSON.stringify({ crossOrigin, topOrigin }).slice(1, -1);
+						const fields = Object.fromEntries(Object.entries({ crossOrigin, topOrigin }).filter(([, value]) => value != null));
+						const isCrossOrigin = crossOrigin === true || topOrigin === partner;
+
+						for (const expectations of [...allowed, ...allowedTop]) await accepts(members, expectations, fields);
+						for (const expectations of wrongTop) {
+							if (topOrigin === partner) await assert.isRejected(run(members, expectations), Error, mismatch);
+							else await accepts(members, expectations, fields);
+						}
+						for (const expectations of denied) {
+							if (isCrossOrigin) await assert.isRejected(run(members, expectations), Error, `${notExpected}, set the expected 'crossOrigin' to true or 'topOrigin' to allow it`);
+							else await accepts(members, expectations, fields);
+						}
+					}
+				}
+			});
+
+			it(`ignores expectations for a ${name} from a polluted prototype`, async function() {
+				const fields = { crossOrigin: true, topOrigin: partner };
+				for (const [field, value] of [["crossOrigin", true], ["topOrigin", partner], ["topOrigin", [partner]]]) {
+					Object.prototype[field] = value;
+					try {
+						for (const expectations of [{}, { crossOrigin: undefined, topOrigin: undefined }, { crossOrigin: false }]) {
+							await assert.isRejected(run(withTop(partner), expectations), Error, notExpected);
+						}
+						await accepts(withTop(partner), { crossOrigin: true }, fields);
+						await accepts(withTop(partner), { topOrigin: partner }, fields);
+						await assert.isRejected(run(withTop(partner), { topOrigin: other }), Error, mismatch);
+					} finally {
+						delete Object.prototype[field];
+					}
+				}
+			});
+
 			it(`rejects invalid expectations for a ${name}`, async function() {
 				await assert.isRejected(run("", { crossOrigin: null }), TypeError, "expected 'crossOrigin' should be boolean");
 				await assert.isRejected(run("", { topOrigin: null }), TypeError, "expected 'topOrigin' should be a non-empty string");
+				await assert.isRejected(run('"crossOrigin":true', { topOrigin: () => true }), TypeError, "expected 'topOrigin' should be a non-empty string");
+				for (const crossOrigin of ["true", 1, {}]) {
+					await assert.isRejected(run('"crossOrigin":true', { crossOrigin }), TypeError, "expected 'crossOrigin' should be boolean");
+				}
 				await assert.isRejected(run("", { crossOrigin: false, topOrigin: partner }), TypeError, "conflicts with 'crossOrigin' being false");
 			});
 		}

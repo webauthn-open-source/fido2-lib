@@ -43,6 +43,9 @@ const unsupported = [
 	["16.16", "ES256, fido-u2f attestation", "expected AAGUID to be zero"],
 ];
 
+// Sections with a response from a cross-origin iframe
+const crossOriginSections = ["16.4", "16.5"];
+
 function ceremony(section, name) {
 	const { credentialId, [name]: { challenge, ...response } } = vectors[section];
 	const id = fromHex(credentialId);
@@ -63,13 +66,13 @@ function ceremony(section, name) {
 function register(section, changeResponse = () => {}) {
 	const { result, expected } = ceremony(section, "registration");
 	changeResponse(result.response);
-	return f2l.attestationResult(result, expected);
+	return f2l.attestationResult(result, { ...expected, crossOrigin: crossOriginSections.includes(section) });
 }
 
 function login(section, publicKey, changeResponse = () => {}) {
 	const { result, expected } = ceremony(section, "authentication");
 	changeResponse(result.response);
-	return f2l.assertionResult(result, { ...expected, publicKey, prevCounter: 0, userHandle: null });
+	return f2l.assertionResult(result, { ...expected, publicKey, prevCounter: 0, userHandle: null, crossOrigin: crossOriginSections.includes(section) });
 }
 
 // Flips the last bit of the CBOR byte string (1 or 2 byte length) that follows the given CBOR
@@ -172,18 +175,16 @@ describe("WebAuthn Level 3 test vectors from a cross-origin iframe", function() 
 			};
 
 			for (const name of ["registration", "authentication"]) {
-				const unchecked = await run(name, {});
-				assert.isTrue(unchecked.clientData.get("crossOrigin"));
-				assert.strictEqual(unchecked.clientData.get("topOrigin"), topOrigin);
-				assert.isTrue(unchecked.audit.warning.has("cross-origin"));
-
 				for (const expectations of [{ crossOrigin: true }, { topOrigin: "https://example.com" }]) {
-					const { audit } = await run(name, expectations);
+					const { audit, clientData } = await run(name, expectations);
 					assert.isTrue(audit.complete);
-					assert.isFalse(audit.warning.has("cross-origin"));
+					assert.isTrue(clientData.get("crossOrigin"));
+					assert.strictEqual(clientData.get("topOrigin"), topOrigin);
 				}
 
-				await assert.isRejected(run(name, { crossOrigin: false }), Error, "clientData is from a cross-origin iframe, which was not expected");
+				for (const expectations of [{}, { crossOrigin: false }]) {
+					await assert.isRejected(run(name, expectations), Error, "clientData is from a cross-origin iframe, which was not expected");
+				}
 				if (topOrigin) {
 					await assert.isRejected(run(name, { topOrigin: "https://example.org" }), Error, "clientData topOrigin did not match expected topOrigin");
 				}

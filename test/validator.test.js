@@ -546,10 +546,34 @@ describe("attestation validation", function() {
 					assert.isTrue(await attResp.validateCrossOrigin());
 					assert.strictEqual(attResp.audit.journal.size, 0);
 
+					attResp.expectations.set("crossOrigin", true);
 					attResp.clientData.set("topOrigin", "https://webauthn.bin.coffee");
 					assert.isTrue(await attResp.validateCrossOrigin());
 					assert.deepEqual([...attResp.audit.journal], ["topOrigin"]);
-					assert.isTrue(attResp.audit.warning.has("cross-origin"));
+				});
+
+				it("rejects cross-origin use without expectations", async function() {
+					for (const [field, value] of [["crossOrigin", true], ["topOrigin", "https://webauthn.bin.coffee"], ["topOrigin", ""]]) {
+						attResp.clientData.delete("crossOrigin");
+						attResp.clientData.set(field, value);
+						await assert.isRejected(attResp.validateCrossOrigin(), Error, "clientData is from a cross-origin iframe, which was not expected");
+						assert.strictEqual(attResp.audit.journal.size, 0);
+						assert.strictEqual(attResp.audit.warning.size, 0);
+					}
+				});
+
+				[
+					{ crossOrigin: false, topOrigin: ["https://webauthn.bin.coffee"] },
+					{ crossOrigin: null },
+					{ topOrigin: null },
+					{ crossOrigin: null, topOrigin: null },
+					{ crossOrigin: "true" },
+				].forEach((expectations) => {
+					it(`rejects cross-origin use with unvalidated expectations ${JSON.stringify(expectations)}`, async function() {
+						for (const [field, value] of Object.entries(expectations)) attResp.expectations.set(field, value);
+						attResp.clientData.set("crossOrigin", true);
+						await assert.isRejected(attResp.validateCrossOrigin(), Error, "clientData is from a cross-origin iframe, which was not expected");
+					});
 				});
 
 				it("adds nothing to the journal when it throws", async function() {
