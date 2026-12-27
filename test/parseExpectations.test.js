@@ -408,6 +408,22 @@ describe("parseExpectations", function() {
 		});
 	});
 
+	[true, false].forEach((backupEligible) => {
+		it(`adds backupEligible ${backupEligible} to map`, function() {
+			assert.strictEqual(parseExpectations({ backupEligible }).get("backupEligible"), backupEligible);
+		});
+	});
+
+	it("doesn't add backupEligible to map when undefined", function() {
+		assert.isFalse(parseExpectations({ backupEligible: undefined }).has("backupEligible"));
+	});
+
+	[null, 0, 1, "", "true", {}].forEach((backupEligible) => {
+		it(`throws on backupEligible ${JSON.stringify(backupEligible)}`, function() {
+			assert.throws(() => parseExpectations({ backupEligible }), TypeError, `expected 'backupEligible' should be Boolean, got ${typeof backupEligible}`);
+		});
+	});
+
 	it("adds allowCredentials to map when it exists", function() {
 		const exp = {
 			origin: "https://webauthn.bin.coffee",

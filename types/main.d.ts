@@ -172,6 +172,13 @@ declare module "fido2-lib" {
     prevCounter: number;
     userHandle: string | null;
     allowCredentials?: CredentialDescriptorInput[];
+    /**
+     * Whether the credential was backup eligible during registration: store
+     * `regResult.authnrData.get("flags").has("BE")` and pass it here. Validation
+     * fails if the assertion has a different value; if omitted, it isn't compared.
+     * `authnrData.get("flags").has("BS")` tells whether the credential is currently backed up.
+     */
+    backupEligible?: boolean;
   }
 
   type ExpectedAssertionResult = ExpectedAssertionResultFields & ExpectedOrigin;

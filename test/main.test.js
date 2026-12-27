@@ -75,7 +75,11 @@ function restoreAttestationFormats() {
 }
 
 // raw authenticator data flag bits: UP 0x01, BE 0x08, BS 0x10
-const validBackupFlags = [["neither BE nor BS", 0x01], ["BE only", 0x09], ["BE and BS", 0x19]];
+const validBackupFlags = [
+	["neither BE nor BS", 0x01, ["UP"]],
+	["BE only", 0x09, ["UP", "BE", "RFU3"]],
+	["BE and BS", 0x19, ["UP", "BE", "RFU3", "BS", "RFU4"]],
+];
 const backupStateWithoutEligibility = "expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set";
 
 describe("Fido2Lib", function() {
@@ -991,7 +995,7 @@ describe("Fido2Lib", function() {
 
 		describe("backup flags", function() {
 			// 'none' attestation is unsigned, so the flags can be changed in place
-			function resultWithFlags(flags) {
+			function resultWithFlags(flags, expected) {
 				const src = h.lib.makeCredentialAttestationNoneResponse;
 				const attestationObject = new Uint8Array(coerceToArrayBuffer(src.response.attestationObject, "attestationObject").slice(0));
 				const { authData } = tools.cbor.decode(attestationObject);
@@ -1004,20 +1008,28 @@ describe("Fido2Lib", function() {
 						challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
 						origin: "https://localhost:8443",
 						factor: "either",
+						...expected,
 					},
 				);
 			}
 
-			validBackupFlags.forEach(([desc, flags]) => {
+			validBackupFlags.forEach(([desc, flags, names]) => {
 				it(`validates a credential request with ${desc}`, async function() {
 					const res = await resultWithFlags(flags);
 					assert.instanceOf(res, Fido2AttestationResult);
 					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], 0x40 | flags);
+					assert.deepEqual(res.authnrData.get("flags"), new Set([...names, "AT"]));
 				});
 			});
 
 			it("rejects a credential request with BS but not BE", function() {
 				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			});
+
+			[[true, 0x09], [false, 0x01]].forEach(([backupEligible, flags]) => {
+				it(`doesn't support backupEligible ${backupEligible}`, function() {
+					return assert.isRejected(resultWithFlags(flags, { backupEligible }), Error, "wrong number of expectations: should have 3 but got 4");
+				});
 			});
 		});
 
@@ -1501,7 +1513,7 @@ describe("Fido2Lib", function() {
 			});
 
 			// signed over the changed flags, so only the flags can make it invalid
-			async function resultWithFlags(flags) {
+			async function resultWithFlags(flags, expected) {
 				const authenticatorData = new Uint8Array(coerceToArrayBuffer(response.authenticatorData, "authenticatorData").slice(0));
 				authenticatorData[32] = flags;
 				const clientDataHash = await tools.hashDigest(coerceToArrayBuffer(response.clientDataJSON, "clientDataJSON"));
@@ -1520,20 +1532,41 @@ describe("Fido2Lib", function() {
 						publicKey,
 						prevCounter: 362,
 						userHandle: null,
+						...expected,
 					},
 				);
 			}
 
-			validBackupFlags.forEach(([desc, flags]) => {
+			validBackupFlags.forEach(([desc, flags, names]) => {
 				it(`validates an assertion with ${desc}`, async function() {
 					const res = await resultWithFlags(flags);
 					assert.instanceOf(res, Fido2AssertionResult);
 					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], flags);
+					assert.deepEqual(res.authnrData.get("flags"), new Set(names));
+				});
+
+				it(`compares backupEligible with ${desc}`, async function() {
+					const eligible = names.includes("BE");
+					assert.instanceOf(await resultWithFlags(flags, { backupEligible: eligible }), Fido2AssertionResult);
+					assert.instanceOf(await resultWithFlags(flags, { backupEligible: undefined }), Fido2AssertionResult);
+					await assert.isRejected(
+						resultWithFlags(flags, { backupEligible: !eligible }),
+						Error,
+						eligible
+							? "expected Backup Eligibility (BE) flag not to be set, as it wasn't during registration"
+							: "expected Backup Eligibility (BE) flag to be set, as it was during registration",
+					);
 				});
 			});
 
-			it("rejects an assertion with BS but not BE", function() {
-				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			[undefined, true, false].forEach((backupEligible) => {
+				it(`rejects an assertion with BS but not BE when backupEligible is ${backupEligible}`, function() {
+					return assert.isRejected(resultWithFlags(0x11, { backupEligible }), Error, backupStateWithoutEligibility);
+				});
+			});
+
+			it("throws if backupEligible is not a boolean", function() {
+				return assert.isRejected(resultWithFlags(0x09, { backupEligible: 1 }), TypeError, "expected 'backupEligible' should be Boolean, got number");
 			});
 		});
 	});

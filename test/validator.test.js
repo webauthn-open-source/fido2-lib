@@ -158,6 +158,12 @@ describe("attestation validation", function() {
 					assert.isTrue(ret);
 				});
 
+				it("returns true if flags contains BE and BS", async function() {
+					attResp.expectations.set("flags", new Set(["UP", "BE", "BS", "AT"]));
+					const ret = await attResp.validateExpectations();
+					assert.isTrue(ret);
+				});
+
 				it("throws if Set contains non-string", function() {
 					attResp.expectations.set("flags", new Set([3, "UP", "AT"]));
 					return assert.isRejected(attResp.validateExpectations(), Error, "expected flag unknown: 3");
@@ -878,6 +884,19 @@ describe("attestation validation", function() {
 					attResp.authnrData.set("flags", (await parseAuthenticatorData(authData.buffer)).get("flags"));
 					await assert.isRejected(attResp.validateFlags(), Error, "expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set");
 					assert.isFalse(attResp.audit.journal.has("flags"));
+				});
+
+				[["BE", 0x09, 0x01], ["BS", 0x19, 0x09]].forEach(([flag, set, notSet]) => {
+					it(`checks an expected ${flag} flag`, async function() {
+						const authData = new Uint8Array(37);
+						attResp.expectations.set("flags", ["UP", flag]);
+						authData[32] = set;
+						attResp.authnrData.set("flags", (await parseAuthenticatorData(authData.buffer)).get("flags"));
+						assert.isTrue(await attResp.validateFlags());
+						authData[32] = notSet;
+						attResp.authnrData.set("flags", (await parseAuthenticatorData(authData.buffer)).get("flags"));
+						await assert.isRejected(attResp.validateFlags(), Error, `expected flag was not set: ${flag}`);
+					});
 				});
 
 				it("throws if any of the RFU flags are set");
