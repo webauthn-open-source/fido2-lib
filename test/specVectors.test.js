@@ -159,3 +159,35 @@ describe("WebAuthn Level 3 test vectors", function() {
 		await assert.isRejected(register("16.12"), Error, importError.message);
 	});
 });
+
+describe("WebAuthn Level 3 test vectors from a cross-origin iframe", function() {
+	for (const [section, topOrigin] of [["16.4", undefined], ["16.5", "https://example.com"]]) {
+		it(`${section} is checked against the expected crossOrigin and topOrigin`, async function() {
+			const publicKey = (await register(section)).authnrData.get("credentialPublicKeyPem");
+			const run = (name, expectations) => {
+				const { result, expected } = ceremony(section, name);
+				return name === "registration"
+					? f2l.attestationResult(result, { ...expected, ...expectations })
+					: f2l.assertionResult(result, { ...expected, publicKey, prevCounter: 0, userHandle: null, ...expectations });
+			};
+
+			for (const name of ["registration", "authentication"]) {
+				const unchecked = await run(name, {});
+				assert.isTrue(unchecked.clientData.get("crossOrigin"));
+				assert.strictEqual(unchecked.clientData.get("topOrigin"), topOrigin);
+				assert.isTrue(unchecked.audit.warning.has("cross-origin"));
+
+				for (const expectations of [{ crossOrigin: true }, { topOrigin: "https://example.com" }]) {
+					const { audit } = await run(name, expectations);
+					assert.isTrue(audit.complete);
+					assert.isFalse(audit.warning.has("cross-origin"));
+				}
+
+				await assert.isRejected(run(name, { crossOrigin: false }), Error, "clientData is from a cross-origin iframe, which was not expected");
+				if (topOrigin) {
+					await assert.isRejected(run(name, { topOrigin: "https://example.org" }), Error, "clientData topOrigin did not match expected topOrigin");
+				}
+			}
+		});
+	}
+});

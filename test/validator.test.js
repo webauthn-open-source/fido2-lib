@@ -525,6 +525,43 @@ describe("attestation validation", function() {
 				it("calls checkOrigin");
 			});
 
+			describe("validateCrossOrigin", function() {
+				it("adds only the fields in clientData to the journal", async function() {
+					assert.isTrue(await attResp.validateCrossOrigin());
+					assert.strictEqual(attResp.audit.journal.size, 0);
+
+					attResp.clientData.set("topOrigin", "https://webauthn.bin.coffee");
+					assert.isTrue(await attResp.validateCrossOrigin());
+					assert.deepEqual([...attResp.audit.journal], ["topOrigin"]);
+					assert.isTrue(attResp.audit.warning.has("cross-origin"));
+				});
+
+				it("adds nothing to the journal when it throws", async function() {
+					attResp.expectations.set("crossOrigin", false);
+					attResp.clientData.set("crossOrigin", true);
+					await assert.isRejected(attResp.validateCrossOrigin(), Error, "clientData is from a cross-origin iframe, which was not expected");
+					assert.strictEqual(attResp.audit.journal.size, 0);
+				});
+
+				it("validates its expectations", async function() {
+					const topOrigin = ["https://webauthn.bin.coffee"];
+					const validate = (expectations) => {
+						attResp.optionalExpectations = new Set(["crossOrigin", "topOrigin"]);
+						for (const field of attResp.optionalExpectations) attResp.expectations.delete(field);
+						for (const [field, value] of Object.entries(expectations)) attResp.expectations.set(field, value);
+						return attResp.validateExpectations();
+					};
+
+					assert.isTrue(await validate({ crossOrigin: false }));
+					assert.isTrue(await validate({ crossOrigin: true, topOrigin }));
+					await assert.isRejected(validate({ crossOrigin: "true" }), Error, "expected crossOrigin should be of type boolean, got: string");
+					await assert.isRejected(validate({ topOrigin: topOrigin[0] }), Error, "expected topOrigin to be a non-empty array");
+					await assert.isRejected(validate({ topOrigin: [] }), Error, "expected topOrigin to be a non-empty array");
+					await assert.isRejected(validate({ topOrigin: ["http://webauthn.bin.coffee"] }), Error, "origin should be https");
+					await assert.isRejected(validate({ crossOrigin: false, topOrigin }), Error, "expected topOrigin conflicts with crossOrigin being false");
+				});
+			});
+
 			describe("checkOrigin", function() { });
 
 			describe("validateCreateType", function() {

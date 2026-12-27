@@ -1838,6 +1838,142 @@ describe("Fido2Lib", function() {
 		});
 	});
 
+	describe("cross-origin iframes", function() {
+		const origin = "https://localhost:8443";
+		const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+		const partner = "https://partner.example.org";
+		const other = "https://other.example.org";
+		const { response, rawId } = h.lib.assertionResponse;
+		let privateKey, publicKey;
+
+		before(async function() {
+			const pair = await tools.webcrypto.subtle.generateKey(
+				{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+				true,
+				["sign", "verify"],
+			);
+			privateKey = pair.privateKey;
+			publicKey = await (await new PublicKey().fromCryptoKey(pair.publicKey)).toPem();
+		});
+
+		// takes the members as text, so that they can be duplicated
+		const clientData = (type, members) => new TextEncoder().encode(
+			`{"type":"${type}","challenge":"${challenge}","origin":"${origin}"${members && ","}${members}}`,
+		).buffer;
+
+		const ceremonies = {
+			// 'none' attestation is unsigned
+			registration(members, expectations) {
+				const src = h.lib.makeCredentialAttestationNoneResponse;
+				return new Fido2Lib().attestationResult(
+					{ ...src, response: { ...src.response, clientDataJSON: clientData("webauthn.create", members) } },
+					{ challenge, origin, factor: "either", ...expectations },
+				);
+			},
+			// signed over the client data, so only its content can make it invalid
+			async login(members, expectations) {
+				const clientDataJSON = clientData("webauthn.get", members);
+				const authenticatorData = coerceToArrayBuffer(response.authenticatorData, "authenticatorData");
+				const signature = await tools.webcrypto.subtle.sign(
+					"RSASSA-PKCS1-v1_5",
+					privateKey,
+					appendBuffer(authenticatorData, await tools.hashDigest(clientDataJSON)),
+				);
+				return new Fido2Lib().assertionResult(
+					{ rawId, response: { authenticatorData, clientDataJSON, signature } },
+					{ challenge, origin, factor: "either", publicKey, prevCounter: 0, userHandle: null, ...expectations },
+				);
+			},
+		};
+
+		const notExpected = "clientData is from a cross-origin iframe, which was not expected";
+		const mismatch = "clientData topOrigin did not match expected topOrigin";
+		const withTop = (topOrigin, crossOrigin = true) => JSON.stringify({ crossOrigin, topOrigin }).slice(1, -1);
+
+		for (const [name, run] of Object.entries(ceremonies)) {
+			async function accepts(members, expectations, clientDataFields, warns = false) {
+				const res = await run(members, expectations);
+				assert.isTrue(res.audit.complete);
+				for (const field of ["crossOrigin", "topOrigin"]) {
+					assert.strictEqual(res.clientData.has(field), field in clientDataFields);
+					assert.strictEqual(res.clientData.get(field), clientDataFields[field]);
+					assert.strictEqual(res.audit.journal.has(field), field in clientDataFields);
+				}
+				assert.strictEqual(res.audit.warning.has("cross-origin"), warns);
+			}
+
+			it(`accepts a same-origin ${name} with any expectation and without a warning`, async function() {
+				for (const expectations of [{}, { crossOrigin: false }, { crossOrigin: true }, { topOrigin: partner }]) {
+					await accepts("", expectations, {});
+					await accepts('"crossOrigin":false', expectations, { crossOrigin: false });
+					await accepts('"crossOrigin":null,"topOrigin":null', expectations, {});
+				}
+			});
+
+			[
+				["crossOrigin", '"crossOrigin":true', { crossOrigin: true }],
+				["crossOrigin and topOrigin", withTop(partner), { crossOrigin: true, topOrigin: partner }],
+				["topOrigin but crossOrigin false", withTop(partner, false), { crossOrigin: false, topOrigin: partner }],
+				["topOrigin only", `"topOrigin":"${partner}"`, { topOrigin: partner }],
+				["an empty topOrigin", '"topOrigin":""', { topOrigin: "" }],
+				["an unparsable topOrigin", withTop("not an origin"), { crossOrigin: true, topOrigin: "not an origin" }],
+			].forEach(([desc, members, fields]) => {
+				it(`handles a cross-origin ${name} with ${desc}`, async function() {
+					await accepts(members, {}, fields, true);
+					await accepts(members, { crossOrigin: true }, fields);
+					await assert.isRejected(run(members, { crossOrigin: false }), Error, notExpected);
+
+					for (const expectations of [{ topOrigin: partner }, { topOrigin: [other, partner] }, { crossOrigin: true, topOrigin: partner }]) {
+						if (fields.topOrigin === undefined || fields.topOrigin === partner) {
+							await accepts(members, expectations, fields);
+						} else {
+							await assert.isRejected(run(members, expectations), Error, mismatch);
+						}
+					}
+				});
+			});
+
+			it(`rejects a ${name} with a topOrigin that is not exactly an expected one`, async function() {
+				for (const topOrigin of [other, `${partner}/`, `${partner}:443`, "https://PARTNER.example.org", "http://partner.example.org", `${partner}.evil.com`, "https://example.org", origin]) {
+					for (const crossOrigin of [true, false, undefined]) {
+						await assert.isRejected(run(withTop(topOrigin, crossOrigin), { topOrigin: [partner] }), Error, mismatch);
+					}
+				}
+			});
+
+			it(`rejects a ${name} with fields of the wrong type`, async function() {
+				for (const expectations of [{}, { crossOrigin: false }, { crossOrigin: true }, { topOrigin: partner }]) {
+					for (const value of ['"true"', "0", "1", "[]", "{}"]) {
+						await assert.isRejected(run(`"crossOrigin":${value}`, expectations), Error, "clientData crossOrigin should be boolean");
+					}
+					for (const value of ["false", "0", `["${partner}"]`, "{}"]) {
+						await assert.isRejected(run(`"topOrigin":${value}`, expectations), Error, "clientData topOrigin should be string");
+					}
+				}
+			});
+
+			it(`checks the same value of a duplicate key in a ${name} that it returns`, async function() {
+				await assert.isRejected(run('"crossOrigin":false,"crossOrigin":true', { crossOrigin: false }), Error, notExpected);
+				const members = (first, last) => `"topOrigin":"${first}","topOrigin":"${last}"`;
+				await assert.isRejected(run(members(partner, other), { topOrigin: partner }), Error, mismatch);
+				await accepts(members(other, partner), { topOrigin: partner }, { topOrigin: partner });
+			});
+
+			it(`ignores a __proto__ key in a ${name}`, async function() {
+				const proto = `"__proto__":{"crossOrigin":false,"topOrigin":"${partner}"}`;
+				await accepts(proto, {}, {});
+				await assert.isRejected(run(`"crossOrigin":true,${proto}`, { crossOrigin: false }), Error, notExpected);
+				await assert.isRejected(run(`${withTop(other)},${proto}`, { topOrigin: partner }), Error, mismatch);
+			});
+
+			it(`rejects invalid expectations for a ${name}`, async function() {
+				await assert.isRejected(run("", { crossOrigin: null }), TypeError, "expected 'crossOrigin' should be boolean");
+				await assert.isRejected(run("", { topOrigin: null }), TypeError, "expected 'topOrigin' should be a non-empty string");
+				await assert.isRejected(run("", { crossOrigin: false, topOrigin: partner }), TypeError, "conflicts with 'crossOrigin' being false");
+			});
+		}
+	});
+
 	describe("addAttestationFormat", function() {
 		afterEach(function() {
 			Fido2Lib.deleteAllAttestationFormats();

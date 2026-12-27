@@ -110,6 +110,8 @@ declare module "fido2-lib" {
     factor: Factor;
     userVerification?: UserVerification;
     mediation?: Mediation;
+    crossOrigin?: boolean;
+    topOrigin?: string | string[];
   }
 
   type ExpectedAttestationResult = ExpectedAttestationResultFields & ExpectedOrigin;
@@ -181,6 +183,8 @@ declare module "fido2-lib" {
      * `authnrData.get("flags").has("BS")` tells whether the credential is currently backed up.
      */
     backupEligible?: boolean;
+    crossOrigin?: boolean;
+    topOrigin?: string | string[];
   }
 
   type ExpectedAssertionResult = ExpectedAssertionResultFields & ExpectedOrigin;
