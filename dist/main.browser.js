@@ -19,6 +19,7 @@ __export(utils_exports, {
   coerceToArrayBuffer: () => coerceToArrayBuffer,
   coerceToBase64: () => coerceToBase64,
   coerceToBase64Url: () => coerceToBase64Url,
+  isBase64OrBase64Url: () => isBase64OrBase64Url,
   isBase64Url: () => isBase64Url,
   isPem: () => isPem,
   isPositiveInteger: () => isPositiveInteger,
@@ -52443,6 +52444,22 @@ function ab2str(buf) {
 function isBase64Url(str) {
   return !!str.match(/^[A-Za-z0-9\-_]+={0,2}$/);
 }
+function isBase64OrBase64Url(str) {
+  const unpadded = str.replace(/={1,2}$/, "");
+  if (!/^(?:[A-Za-z0-9_-]+|[A-Za-z0-9+/]+)$/.test(unpadded) || unpadded !== str && str.length % 4 !== 0) {
+    return false;
+  }
+  switch (unpadded.length % 4) {
+    case 1:
+      return false;
+    case 2:
+      return /[AQgw]/.test(unpadded.slice(-1));
+    case 3:
+      return /[AEIMQUYcgkosw048]/.test(unpadded.slice(-1));
+    default:
+      return true;
+  }
+}
 function isPem(pem) {
   if (typeof pem !== "string") {
     return false;
@@ -52690,6 +52707,19 @@ async function validateExpectations() {
     let expectedRpId = exp.get("rpId");
     toolbox_exports.checkRpId(expectedRpId);
   }
+  if (exp.has("crossOrigin") && typeof exp.get("crossOrigin") !== "boolean") {
+    throw new Error("expected crossOrigin should be of type boolean, got: " + typeof exp.get("crossOrigin"));
+  }
+  if (exp.has("topOrigin")) {
+    let expectedTopOrigins = exp.get("topOrigin");
+    if (!Array.isArray(expectedTopOrigins) || expectedTopOrigins.length === 0) {
+      throw new Error("expected topOrigin to be a non-empty array");
+    }
+    if (exp.get("crossOrigin") === false) {
+      throw new Error("expected topOrigin conflicts with crossOrigin being false");
+    }
+    expectedTopOrigins.forEach((origin) => toolbox_exports.checkOrigin(origin));
+  }
   if (exp.has("challenge")) {
     let challenge = exp.get("challenge");
     if (typeof challenge !== "string") {
@@ -52704,6 +52734,9 @@ async function validateExpectations() {
       "UP",
       "UV",
       "UP-or-UV",
+      "UV-UP-optional",
+      "BE",
+      "BS",
       "AT",
       "ED"
     ]);
@@ -52760,14 +52793,25 @@ async function validateExpectations() {
   this.audit.validExpectations = true;
   return true;
 }
+function validateRequestId(req) {
+  if (req.rawId instanceof ArrayBuffer || req.id instanceof ArrayBuffer) {
+    return;
+  }
+  const field = req.rawId != null ? "rawId" : "id";
+  const id = req[field];
+  if (typeof id !== "string") {
+    throw new TypeError("expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId " + typeof req.rawId + " and id " + typeof req.id + " (a base64url String is accepted as well)");
+  }
+  if (!isBase64OrBase64Url(id)) {
+    throw new TypeError("expected '" + field + "' field of request to be a non-empty base64url or base64 String");
+  }
+}
 function validateCreateRequest() {
   let req = this.request;
   if (typeof req !== "object") {
     throw new TypeError("expected request to be Object, got " + typeof req);
   }
-  if (!(req.rawId instanceof ArrayBuffer) && !(req.id instanceof ArrayBuffer)) {
-    throw new TypeError("expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId " + typeof req.rawId + " and id " + typeof req.id);
-  }
+  validateRequestId(req);
   if (req.type !== void 0 && req.type !== "public-key") {
     throw new TypeError("expected 'type' field of request to be 'public-key', got " + req.type);
   }
@@ -52788,9 +52832,7 @@ function validateAssertionResponse() {
   if (typeof req !== "object") {
     throw new TypeError("expected request to be Object, got " + typeof req);
   }
-  if (!(req.rawId instanceof ArrayBuffer) && !(req.id instanceof ArrayBuffer)) {
-    throw new TypeError("expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId " + typeof req.rawId + " and id " + typeof req.id);
-  }
+  validateRequestId(req);
   if (req.type !== void 0 && req.type !== "public-key") {
     throw new TypeError("expected 'type' field of request to be 'public-key', got " + req.type);
   }
@@ -52865,6 +52907,36 @@ async function validateOrigin() {
     throw new Error("clientData origin did not match expected origin");
   }
   this.audit.journal.add("origin");
+  return true;
+}
+async function validateCrossOrigin() {
+  let crossOrigin = this.clientData.get("crossOrigin");
+  let topOrigin = this.clientData.get("topOrigin");
+  if (crossOrigin !== void 0 && typeof crossOrigin !== "boolean") {
+    throw new Error("clientData crossOrigin should be boolean, got: " + typeof crossOrigin);
+  }
+  if (topOrigin !== void 0 && typeof topOrigin !== "string") {
+    throw new Error("clientData topOrigin should be string, got: " + typeof topOrigin);
+  }
+  let expectedCrossOrigin = this.expectations.get("crossOrigin");
+  let expectedTopOrigins = this.expectations.get("topOrigin");
+  if (crossOrigin === true || topOrigin !== void 0) {
+    if (expectedCrossOrigin === false) {
+      throw new Error("clientData is from a cross-origin iframe, which was not expected");
+    }
+    if (expectedTopOrigins !== void 0 && topOrigin !== void 0 && !expectedTopOrigins.includes(topOrigin)) {
+      throw new Error("clientData topOrigin did not match expected topOrigin");
+    }
+    if (expectedCrossOrigin === void 0 && expectedTopOrigins === void 0) {
+      this.audit.warning.set("cross-origin", "the credential was used in a cross-origin iframe, set the expected 'crossOrigin' or 'topOrigin' to allow or reject this");
+    }
+  }
+  for (const field of [
+    "crossOrigin",
+    "topOrigin"
+  ]) {
+    if (this.clientData.has(field)) this.audit.journal.add(field);
+  }
   return true;
 }
 async function validateCreateType() {
@@ -53008,12 +53080,26 @@ async function validateFlags() {
         throw new Error(`expected flag was not set: ${expFlag}`);
       }
     }
+    if (expFlag === "UV-UP-optional") {
+      if (flags.has("UV")) {
+        continue;
+      } else {
+        throw new Error("expected flag was not set: UV");
+      }
+    }
     if (!flags.has(expFlag)) {
       throw new Error(`expected flag was not set: ${expFlag}`);
     }
   }
-  if (flags.has("RFU4") && !flags.has("RFU3")) {
+  if (flags.has("BS") && !flags.has("BE")) {
     throw new Error("expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set");
+  }
+  let backupEligible = this.expectations.get("backupEligible");
+  if (backupEligible === true && !flags.has("BE")) {
+    throw new Error("expected Backup Eligibility (BE) flag to be set, as it was during registration");
+  }
+  if (backupEligible === false && flags.has("BE")) {
+    throw new Error("expected Backup Eligibility (BE) flag not to be set, as it wasn't during registration");
   }
   this.audit.journal.add("flags");
   return true;
@@ -53196,6 +53282,7 @@ function attach(o) {
     // clientData validators
     validateRawClientDataJson,
     validateOrigin,
+    validateCrossOrigin,
     validateId,
     validateCreateType,
     validateGetType,
@@ -53262,6 +53349,24 @@ function parseExpectations(exp) {
     const rpId = toolbox_exports.checkRpId(exp.rpId);
     ret.set("rpId", rpId);
   }
+  if (exp.crossOrigin !== void 0) {
+    if (typeof exp.crossOrigin !== "boolean") {
+      throw new TypeError("expected 'crossOrigin' should be boolean, got " + typeof exp.crossOrigin);
+    }
+    ret.set("crossOrigin", exp.crossOrigin);
+  }
+  if (exp.topOrigin !== void 0) {
+    const topOrigins = Array.isArray(exp.topOrigin) ? exp.topOrigin : [
+      exp.topOrigin
+    ];
+    if (topOrigins.length === 0 || !topOrigins.every((origin) => typeof origin === "string" && origin !== "")) {
+      throw new TypeError("expected 'topOrigin' should be a non-empty string or a non-empty array of those");
+    }
+    if (exp.crossOrigin === false) {
+      throw new TypeError("expected 'topOrigin' conflicts with 'crossOrigin' being false");
+    }
+    ret.set("topOrigin", topOrigins.map((origin) => toolbox_exports.checkOrigin(origin)));
+  }
   if (exp.challenge) {
     let challenge = exp.challenge;
     challenge = coerceToBase64Url(challenge, "expected challenge");
@@ -53316,16 +53421,26 @@ function parseExpectations(exp) {
     }
     ret.set("allowCredentials", allowCredentials);
   }
+  if (exp.backupEligible !== void 0) {
+    if (typeof exp.backupEligible !== "boolean") {
+      throw new TypeError("expected 'backupEligible' should be Boolean, got " + typeof exp.backupEligible);
+    }
+    ret.set("backupEligible", exp.backupEligible);
+  }
   return ret;
 }
 function parseClientResponse(msg) {
   if (typeof msg !== "object") {
     throw new TypeError("expected msg to be Object");
   }
-  if (msg.id && !msg.rawId) {
-    msg.rawId = msg.id;
+  let rawId = msg.rawId;
+  if (msg.id && !rawId) {
+    rawId = msg.id;
+    if (typeof rawId !== "string") {
+      msg.rawId = rawId;
+    }
   }
-  const rawId = coerceToArrayBuffer(msg.rawId, "rawId");
+  rawId = coerceToArrayBuffer(rawId, "rawId");
   if (typeof msg.response !== "object") {
     throw new TypeError("expected response to be Object");
   }
@@ -53366,6 +53481,12 @@ function parseClientResponse(msg) {
       rawId
     ]
   ]);
+  for (const field of [
+    "crossOrigin",
+    "topOrigin"
+  ]) {
+    if (parsed[field] != null) ret.set(field, parsed[field]);
+  }
   return ret;
 }
 async function parseAttestationObject(attestationObject) {
@@ -53436,7 +53557,8 @@ async function parseAuthnrAttestationResponse(msg) {
   if (!(parsed.authData instanceof Uint8Array)) {
     throw new Error("expected attestation CBOR to contain a 'authData' byte sequence");
   }
-  if (msg.transports != void 0 && !Array.isArray(msg.transports)) {
+  const transports = msg.transports ?? msg.response.transports ?? msg.transports;
+  if (transports != void 0 && !Array.isArray(transports)) {
     throw new Error("expected transports to be 'null' or 'array<string>'");
   }
   const ret = new Map([
@@ -53448,7 +53570,7 @@ async function parseAuthnrAttestationResponse(msg) {
     ],
     [
       "transports",
-      msg.transports
+      transports
     ],
     // parse authData
     ...await parseAuthenticatorData(parsed.authData)
@@ -53471,8 +53593,8 @@ async function parseAuthenticatorData(authnrDataArrayBuffer) {
   if (flags & 1) flagsSet.add("UP");
   if (flags & 2) flagsSet.add("RFU1");
   if (flags & 4) flagsSet.add("UV");
-  if (flags & 8) flagsSet.add("RFU3");
-  if (flags & 16) flagsSet.add("RFU4");
+  if (flags & 8) flagsSet.add("BE").add("RFU3");
+  if (flags & 16) flagsSet.add("BS").add("RFU4");
   if (flags & 32) flagsSet.add("RFU5");
   if (flags & 64) flagsSet.add("AT");
   if (flags & 128) flagsSet.add("ED");
@@ -53570,6 +53692,7 @@ var Fido2Result = class {
   async validate() {
     await this.validateRawClientDataJson();
     await this.validateOrigin();
+    await this.validateCrossOrigin();
     await this.validateChallenge();
     await this.validateTokenBinding();
     await this.validateId();
@@ -53604,6 +53727,8 @@ var Fido2AttestationResult = class _Fido2AttestationResult extends Fido2Result {
     ]);
     this.optionalExpectations = /* @__PURE__ */ new Set([
       "rpId",
+      "crossOrigin",
+      "topOrigin",
       "cryptoParams"
     ]);
   }
@@ -53640,7 +53765,10 @@ var Fido2AssertionResult = class _Fido2AssertionResult extends Fido2Result {
     ]);
     this.optionalExpectations = /* @__PURE__ */ new Set([
       "rpId",
-      "allowCredentials"
+      "crossOrigin",
+      "topOrigin",
+      "allowCredentials",
+      "backupEligible"
     ]);
   }
   async parse() {
@@ -54976,7 +55104,8 @@ var {
   coerceToArrayBuffer: coerceToArrayBuffer2,
   abToBuf: abToBuf2,
   tools,
-  appendBuffer: appendBuffer2
+  appendBuffer: appendBuffer2,
+  isBase64OrBase64Url: isBase64OrBase64Url2
 } = utils_exports;
 var globalAttestationMap = /* @__PURE__ */ new Map();
 var globalExtensionMap = /* @__PURE__ */ new Map();
@@ -54985,6 +55114,12 @@ var validUserVerifications = /* @__PURE__ */ new Set([
   "required",
   "preferred",
   "discouraged"
+]);
+var validMediations = /* @__PURE__ */ new Set([
+  "silent",
+  "optional",
+  "conditional",
+  "required"
 ]);
 var Fido2Lib = class {
   /**
@@ -54999,12 +55134,18 @@ var Fido2Lib = class {
    * See [AuthenticatorSelectionCriteria] {@link https://w3.org/TR/webauthn/#authenticatorSelection} in the WebAuthn spec for details.
    * @param {String} [opts.authenticatorAttachment] Indicates whether authenticators should be part of the OS ("platform"), or can be roaming authenticators ("cross-platform")
    * @param {Boolean} [opts.authenticatorRequireResidentKey] Indicates whether authenticators must store the key internally (true) or if they can use a KDF to generate keys
+   * @param {String} [opts.authenticatorResidentKey] Indicates whether a discoverable credential (passkey) should be created. Options are "required", "preferred", or "discouraged".
+   * Sets `authenticatorRequireResidentKey` to true for "required" and to false otherwise. Throws a TypeError if `authenticatorRequireResidentKey` is also passed and contradicts it.
    * @param {String} [opts.authenticatorUserVerification] Indicates whether user verification should be performed. Options are "required", "preferred", or "discouraged".
-   * @param {String} [opts.attestation="direct"] The preferred attestation type to be used.
+   * @param {String} [opts.attestation="direct"] The preferred attestation type to be used. Options are "direct", "indirect", "enterprise", or "none".
    * See [AttestationConveyancePreference]{https://w3.org/TR/webauthn/#enumdef-attestationconveyancepreference} in the WebAuthn spec
-   * @param {Array<Number>} [opts.cryptoParams=[-7, -257]] A list of COSE algorithm identifiers (e.g. -7)
+   * @param {Array<Number>} [opts.cryptoParams=[-7, -257, -8]] A list of COSE algorithm identifiers (e.g. -7)
    * ordered by the preference in which the authenticator should use them.
    * [attestationResult]{@link Fido2Lib#attestationResult} rejects credentials whose public key algorithm isn't in this list.
+   * @param {Array<String>} [opts.hints] Hints for the client on which authenticators the user is likely to use, ordered by preference.
+   * WebAuthn Level 3 defines "security-key", "client-device", and "hybrid". Other strings are passed on as well.
+   * @param {Array<String>} [opts.attestationFormats] The preferred attestation statement formats (e.g. "packed"), ordered by preference.
+   * This is only advisory, the authenticator may use a different format.
    */
   constructor(opts) {
     opts = opts || {};
@@ -55029,6 +55170,21 @@ var Fido2Lib = class {
     checkOptType(this.config, "rpIcon", "string");
     this.config.authenticatorRequireResidentKey = opts.authenticatorRequireResidentKey;
     checkOptType(this.config, "authenticatorRequireResidentKey", "boolean");
+    this.config.authenticatorResidentKey = opts.authenticatorResidentKey;
+    if (this.config.authenticatorResidentKey !== void 0) {
+      if (this.config.authenticatorResidentKey !== "required" && this.config.authenticatorResidentKey !== "preferred" && this.config.authenticatorResidentKey !== "discouraged") {
+        throw new TypeError(
+          "expected authenticatorResidentKey to be 'required', 'preferred', or 'discouraged', got: " + this.config.authenticatorResidentKey
+        );
+      }
+      const requireResidentKey = this.config.authenticatorResidentKey === "required";
+      if (this.config.authenticatorRequireResidentKey !== void 0 && this.config.authenticatorRequireResidentKey !== requireResidentKey) {
+        throw new TypeError(
+          `expected authenticatorRequireResidentKey to be ${requireResidentKey} if authenticatorResidentKey is '${this.config.authenticatorResidentKey}'`
+        );
+      }
+      this.config.authenticatorRequireResidentKey = requireResidentKey;
+    }
     this.config.authenticatorAttachment = opts.authenticatorAttachment;
     if (this.config.authenticatorAttachment !== void 0 && (this.config.authenticatorAttachment !== "platform" && this.config.authenticatorAttachment !== "cross-platform")) {
       throw new TypeError(
@@ -55042,12 +55198,12 @@ var Fido2Lib = class {
       );
     }
     this.config.attestation = opts.attestation || "direct";
-    if (this.config.attestation !== "direct" && this.config.attestation !== "indirect" && this.config.attestation !== "none") {
+    if (this.config.attestation !== "direct" && this.config.attestation !== "indirect" && this.config.attestation !== "enterprise" && this.config.attestation !== "none") {
       throw new TypeError(
-        "expected attestation to be 'direct', 'indirect', or 'none', got: " + this.config.attestation
+        "expected attestation to be 'direct', 'indirect', 'enterprise', or 'none', got: " + this.config.attestation
       );
     }
-    this.config.cryptoParams = opts.cryptoParams || [-7, -257];
+    this.config.cryptoParams = opts.cryptoParams || [-7, -257, -8];
     checkOptType(this.config, "cryptoParams", Array);
     if (this.config.cryptoParams.length < 1) {
       throw new TypeError("cryptoParams must have at least one element");
@@ -55055,6 +55211,8 @@ var Fido2Lib = class {
     this.config.cryptoParams.forEach((param) => {
       checkOptType({ cryptoParam: param }, "cryptoParam", "number");
     });
+    this.config.hints = copyStringArray(opts.hints, "hints");
+    this.config.attestationFormats = copyStringArray(opts.attestationFormats, "attestationFormats");
     this.attestationMap = globalAttestationMap;
     this.extSet = /* @__PURE__ */ new Set();
     this.extOptMap = /* @__PURE__ */ new Map();
@@ -55349,15 +55507,23 @@ var Fido2Lib = class {
    * @param {Object} res The assertion result that was generated by the client.
    * See {@link https://w3.org/TR/webauthn/#authenticatorattestationresponse AuthenticatorAttestationResponse} in the WebAuthn spec.
    * Binary response values can be passed as a base64url or base64 string, or as an ArrayBuffer.
+   * The parsed JSON of the browser's `credential.toJSON()` can be passed directly.
    * @param {String|ArrayBuffer} [res.id] The id returned by the client
-   * @param {ArrayBuffer} [res.rawId] The rawId returned by the client. If `res.rawId` is missing, `res.id` will be used instead. One of them has to be an ArrayBuffer.
+   * @param {String|ArrayBuffer} [res.rawId] The rawId returned by the client. If `res.rawId` is missing, `res.id` will be used instead. One of them is required.
+   * @param {Array<String>} [res.transports] The transports returned by the client
    * @param {String|ArrayBuffer} res.response.clientDataJSON The clientDataJSON returned by the client
    * @param {String|ArrayBuffer} res.response.attestationObject The attestationObject returned by the client
+   * @param {Array<String>} [res.response.transports] The transports returned by the client, used if `res.transports` is missing
    * @param {Object} expected The expected parameters for the attestation response.
    * If these parameters don't match the recieved values, validation will fail and an error will be thrown.
    * @param {String} expected.challenge The base64url encoded challenge that was sent to the client, as generated by [attestationOptions]{@link Fido2Lib#attestationOptions}
    * @param {String|Array<String>} expected.origin The expected origin that the authenticator has signed over. For example, "https://localhost:8443" or "https://webauthn.org".
    * An array accepts any of its origins, e.g. a website and its Android app ("android:apk-key-hash:..."), and requires `expected.rpId`.
+   * @param {Boolean} [expected.crossOrigin] Whether the credential may be used in an iframe that is not same-origin with its ancestors.
+   * If `false`, such responses are rejected. If `true`, they are accepted with any top-level origin, unless `expected.topOrigin` is set.
+   * If neither this nor `expected.topOrigin` is set, they are accepted with a "cross-origin" entry in `audit.warning`.
+   * @param {String|Array<String>} [expected.topOrigin] The origin(s) of the top-level pages that may embed the iframe, e.g. "https://partner.example.org".
+   * Implies that cross-origin use is allowed. Responses without a top-level origin are accepted, since not all browsers send it. Can't be combined with `crossOrigin: false`.
    * @param {String} expected.factor Which factor is expected for the assertion. Valid values are "first", "second", or "either".
    * If "first", this requires that the authenticator performed user verification (e.g. - biometric authentication, PIN authentication, etc.).
    * If "second", this requires that the authenticator performed user presence (e.g. - user pressed a button).
@@ -55366,17 +55532,22 @@ var Fido2Lib = class {
    * If "required", this requires that the authenticator performed user verification.
    * If "preferred" or "discouraged", user verification is optional, which conflicts with the "first" factor and throws a TypeError.
    * If omitted, `factor` alone decides whether user verification is required.
+   * @param {String} [expected.mediation] The `mediation` that was used for the `navigator.credentials.create()` call. Valid values are "silent", "optional", "conditional", or "required".
+   * If "conditional" (automatic passkey upgrade), user presence is not required, whatever the `factor`. User verification is still required if `factor` is "first" or `userVerification` is "required".
+   * Take this value from what the server requested, never from the client's response. The other values have no effect.
    * @return {Promise<Fido2AttestationResult>} Returns a Promise that resolves to a {@link Fido2AttestationResult}
    * @throws {Error} If parsing or validation fails
    */
   async attestationResult(res, expected) {
-    expected.flags = factorToFlags(
+    const flags = factorToFlags(
       expected.factor,
       ["AT"],
       ownUserVerification(expected)
     );
+    expected.flags = isConditionalMediation(expected) ? withoutUserPresence(flags) : flags;
     delete expected.factor;
     delete expected.userVerification;
+    delete expected.mediation;
     expected.cryptoParams = this.config.cryptoParams;
     return await Fido2AttestationResult.create(res, expected);
   }
@@ -55385,8 +55556,9 @@ var Fido2Lib = class {
    * @param {Object} res The assertion result that was generated by the client.
    * See {@link https://w3.org/TR/webauthn/#authenticatorassertionresponse AuthenticatorAssertionResponse} in the WebAuthn spec.
    * Binary response values can be passed as a base64url or base64 string, or as an ArrayBuffer.
+   * The parsed JSON of the browser's `credential.toJSON()` can be passed directly.
    * @param {String|ArrayBuffer} [res.id] The id returned by the client
-   * @param {ArrayBuffer} [res.rawId] The rawId returned by the client. If `res.rawId` is missing, `res.id` will be used instead. One of them has to be an ArrayBuffer.
+   * @param {String|ArrayBuffer} [res.rawId] The rawId returned by the client. If `res.rawId` is missing, `res.id` will be used instead. One of them is required.
    * @param {String|ArrayBuffer} res.response.clientDataJSON The clientDataJSON returned by the client
    * @param {String|ArrayBuffer} res.response.authenticatorData The authenticatorData returned by the client
    * @param {String|ArrayBuffer} res.response.signature The signature returned by the client
@@ -55396,6 +55568,11 @@ var Fido2Lib = class {
    * @param {String} expected.challenge The base64url encoded challenge that was sent to the client, as generated by [assertionOptions]{@link Fido2Lib#assertionOptions}
    * @param {String|Array<String>} expected.origin The expected origin that the authenticator has signed over. For example, "https://localhost:8443" or "https://webauthn.org".
    * An array accepts any of its origins, e.g. a website and its Android app ("android:apk-key-hash:..."), and requires `expected.rpId`.
+   * @param {Boolean} [expected.crossOrigin] Whether the credential may be used in an iframe that is not same-origin with its ancestors.
+   * If `false`, such responses are rejected. If `true`, they are accepted with any top-level origin, unless `expected.topOrigin` is set.
+   * If neither this nor `expected.topOrigin` is set, they are accepted with a "cross-origin" entry in `audit.warning`.
+   * @param {String|Array<String>} [expected.topOrigin] The origin(s) of the top-level pages that may embed the iframe, e.g. "https://partner.example.org".
+   * Implies that cross-origin use is allowed. Responses without a top-level origin are accepted, since not all browsers send it. Can't be combined with `crossOrigin: false`.
    * @param {String} expected.factor Which factor is expected for the assertion. Valid values are "first", "second", or "either".
    * If "first", this requires that the authenticator performed user verification (e.g. - biometric authentication, PIN authentication, etc.).
    * If "second", this requires that the authenticator performed user presence (e.g. - user pressed a button).
@@ -55408,6 +55585,10 @@ var Fido2Lib = class {
    * This is the public key that was returned for this user during [attestationResult]{@link Fido2Lib#attestationResult}
    * @param {Number} expected.prevCounter The previous value of the signature counter for this authenticator.
    * @param {String|null} expected.userHandle The expected userHandle, which was the user.id during registration
+   * @param {Boolean} [expected.backupEligible] Whether the credential was backup eligible (e.g. - a synced passkey) during registration.
+   * To use it, store `regResult.authnrData.get("flags").has("BE")` of the [attestationResult]{@link Fido2Lib#attestationResult} with the credential.
+   * Backup eligibility never changes, so validation fails if the assertion has a different value. If omitted, it isn't compared.
+   * Whether the credential is currently backed up can change, and is `authnrData.get("flags").has("BS")` of either result.
    * @return {Promise<Fido2AssertionResult>} Returns a Promise that resolves to a {@link Fido2AssertionResult}
    * @throws {Error} If parsing or validation fails
    */
@@ -55436,6 +55617,10 @@ var Fido2Lib = class {
    * SHA256(rawChallenge + extraData) and the `rawChallenge` will be returned as part of PublicKeyCredentialCreationOptions.
    * @param {Array} [opts.excludeCredentials] Credentials the user already registered, so the authenticator doesn't create a second credential for them.
    * Each entry is `{ type: "public-key", id, transports }`, where `id` is the credential id as a base64url string or ArrayBuffer.
+   * @param {Object} [opts.user] The user account to create the credential for. If omitted, `user` is an empty object that has to be filled in before calling `navigator.credentials.create()`.
+   * @param {String|ArrayBuffer} opts.user.id The user handle, 1 to 64 bytes as a base64url string or ArrayBuffer. It must not contain personal data like a username or email address.
+   * @param {String} opts.user.name The name that identifies the account, e.g. a username or email address
+   * @param {String} [opts.user.displayName=""] The name of the user, only intended for display
    * @returns {Promise<PublicKeyCredentialCreationOptions>} The options for creating calling `navigator.credentials.create()`
    */
   async attestationOptions(opts) {
@@ -55470,16 +55655,26 @@ var Fido2Lib = class {
     setOpt(options.rp, "name", this.config.rpName);
     setOpt(options.rp, "id", this.config.rpId);
     setOpt(options.rp, "icon", this.config.rpIcon);
+    if (opts.user !== void 0) {
+      options.user = createUserEntity(opts.user);
+    }
     setOpt(options, "challenge", challenge);
     setOpt(options, "pubKeyCredParams", pubKeyCredParams);
     setOpt(options, "timeout", this.config.timeout);
     setOpt(options, "attestation", this.config.attestation);
+    setOpt(options, "attestationFormats", this.config.attestationFormats?.slice());
+    setOpt(options, "hints", this.config.hints?.slice());
     if (this.config.authenticatorAttachment !== void 0 || this.config.authenticatorRequireResidentKey !== void 0 || this.config.authenticatorUserVerification !== void 0) {
       options.authenticatorSelection = {};
       setOpt(
         options.authenticatorSelection,
         "authenticatorAttachment",
         this.config.authenticatorAttachment
+      );
+      setOpt(
+        options.authenticatorSelection,
+        "residentKey",
+        this.config.authenticatorResidentKey
       );
       setOpt(
         options.authenticatorSelection,
@@ -55494,26 +55689,7 @@ var Fido2Lib = class {
     }
     setOpt(options, "rawChallenge", rawChallenge);
     if (opts.excludeCredentials !== void 0) {
-      if (!Array.isArray(opts.excludeCredentials)) {
-        throw new TypeError("expected excludeCredentials to be an array");
-      }
-      options.excludeCredentials = opts.excludeCredentials.map((credential, index) => {
-        if (credential === null || typeof credential !== "object" || credential.type !== "public-key") {
-          throw new TypeError("expected type of excludeCredentials[" + index + "] to be 'public-key'");
-        }
-        if (credential.transports !== void 0 && !(Array.isArray(credential.transports) && credential.transports.every((transport) => typeof transport === "string"))) {
-          throw new TypeError("expected transports of excludeCredentials[" + index + "] to be an array of strings");
-        }
-        const descriptor = {
-          type: "public-key",
-          id: coerceToArrayBuffer2(credential.id, "excludeCredentials[" + index + "].id")
-        };
-        if (descriptor.id.byteLength === 0) {
-          throw new TypeError("expected id of excludeCredentials[" + index + "] to be non-empty");
-        }
-        setOpt(descriptor, "transports", credential.transports);
-        return descriptor;
-      });
+      options.excludeCredentials = createCredentialDescriptors(opts.excludeCredentials, "excludeCredentials");
     }
     if (Object.keys(extensions2).length > 0) {
       options.extensions = extensions2;
@@ -55532,6 +55708,8 @@ var Fido2Lib = class {
    * if an extension was disabled with {@link disableExtension} but it is included in this object, it will be sent to the client.
    * @param {String} [extraData] Extra data to be signed by the authenticator during attestation. The challenge will be a hash:
    * SHA256(rawChallenge + extraData) and the `rawChallenge` will be returned as part of PublicKeyCredentialCreationOptions.
+   * @param {Array} [opts.allowCredentials] Credentials that can be used to sign in, e.g. the ones registered for a known user.
+   * Each entry is `{ type: "public-key", id, transports }`, where `id` is the credential id as a base64url string or ArrayBuffer.
    * @returns {Promise<PublicKeyCredentialRequestOptions>} The options to be passed to `navigator.credentials.get()`
    */
   async assertionOptions(opts) {
@@ -55560,7 +55738,11 @@ var Fido2Lib = class {
       "userVerification",
       this.config.authenticatorUserVerification
     );
+    setOpt(options, "hints", this.config.hints?.slice());
     setOpt(options, "rawChallenge", rawChallenge);
+    if (opts.allowCredentials !== void 0 && opts.allowCredentials !== null) {
+      options.allowCredentials = createCredentialDescriptors(opts.allowCredentials, "allowCredentials");
+    }
     if (Object.keys(extensions2).length > 0) {
       options.extensions = extensions2;
     }
@@ -55591,8 +55773,75 @@ function setOpt(obj, prop, val) {
     obj[prop] = val;
   }
 }
+function copyStringArray(val, name) {
+  if (val === void 0) return void 0;
+  if (!Array.isArray(val)) {
+    throw new TypeError(`expected ${name} to be an array of strings`);
+  }
+  const copy2 = [...val];
+  if (!copy2.every((item) => typeof item === "string")) {
+    throw new TypeError(`expected ${name} to be an array of strings`);
+  }
+  return copy2;
+}
+function createUserEntity(user) {
+  if (user === null || typeof user !== "object") {
+    throw new TypeError("expected user to be an object");
+  }
+  const { name, displayName = "" } = user;
+  if (typeof user.id === "string" && user.id !== "" && !isBase64OrBase64Url2(user.id)) {
+    throw new TypeError("expected user.id to be a valid base64url string, pass other ids as base64url or ArrayBuffer");
+  }
+  const id = coerceToArrayBuffer2(user.id, "user.id");
+  if (id.byteLength < 1 || id.byteLength > 64) {
+    throw new TypeError(
+      "expected user.id to be 1 to 64 bytes, got: " + id.byteLength
+    );
+  }
+  if (typeof name !== "string") {
+    throw new TypeError("expected user.name to be string, got: " + typeof name);
+  }
+  if (typeof displayName !== "string") {
+    throw new TypeError("expected user.displayName to be string, got: " + typeof displayName);
+  }
+  return { id, name, displayName };
+}
+function createCredentialDescriptors(credentials, name) {
+  if (!Array.isArray(credentials)) {
+    throw new TypeError("expected " + name + " to be an array");
+  }
+  return credentials.map((credential, index) => {
+    if (credential === null || typeof credential !== "object" || credential.type !== "public-key") {
+      throw new TypeError("expected type of " + name + "[" + index + "] to be 'public-key'");
+    }
+    if (credential.transports !== void 0 && !(Array.isArray(credential.transports) && credential.transports.every((transport) => typeof transport === "string"))) {
+      throw new TypeError("expected transports of " + name + "[" + index + "] to be an array of strings");
+    }
+    const descriptor = {
+      type: "public-key",
+      id: coerceToArrayBuffer2(credential.id, name + "[" + index + "].id")
+    };
+    if (descriptor.id.byteLength === 0) {
+      throw new TypeError("expected id of " + name + "[" + index + "] to be non-empty");
+    }
+    setOpt(descriptor, "transports", credential.transports);
+    return descriptor;
+  });
+}
 function ownUserVerification(expected) {
   return Object.hasOwn(expected, "userVerification") ? expected.userVerification : void 0;
+}
+function isConditionalMediation(expected) {
+  const mediation = Object.hasOwn(expected, "mediation") ? expected.mediation : void 0;
+  if (mediation !== void 0 && !validMediations.has(mediation)) {
+    throw new TypeError(
+      "mediation should be 'silent', 'optional', 'conditional' or 'required'"
+    );
+  }
+  return mediation === "conditional";
+}
+function withoutUserPresence(flags) {
+  return flags.filter((flag) => flag !== "UP" && flag !== "UP-or-UV").map((flag) => flag === "UV" ? "UV-UP-optional" : flag);
 }
 function factorToFlags(expectedFactor, flags, userVerification) {
   flags = flags || [];
