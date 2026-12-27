@@ -877,6 +877,21 @@ describe("attestation validation", function() {
 					return assert.isRejected(attResp.validateFlags(), Error, "expected User Presence (UP) or User Verification (UV) flag to be set and neither was");
 				});
 
+				it("returns true if UV-UP-optional and UV is set, with or without UP", async function() {
+					attResp.expectations.set("flags", ["UV-UP-optional"]);
+					for (const flags of [["UV"], ["UV", "UP"]]) {
+						attResp.authnrData.set("flags", new Set(flags));
+						assert.isTrue(await attResp.validateFlags());
+					}
+					assert.isTrue(attResp.audit.journal.has("flags"));
+				});
+
+				it("throws if UV-UP-optional and UV is not set", function() {
+					attResp.expectations.set("flags", ["UV-UP-optional"]);
+					attResp.authnrData.set("flags", new Set(["UP"]));
+					return assert.isRejected(attResp.validateFlags(), Error, "expected flag was not set: UV");
+				});
+
 				it("throws if BS is set but BE is not set", async function() {
 					attResp.expectations.set("flags", ["UP-or-UV"]);
 					const authData = new Uint8Array(37);

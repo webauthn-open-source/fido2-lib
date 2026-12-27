@@ -88,6 +88,7 @@ declare module "fido2-lib" {
   type Attachment = "platform" | "cross-platform";
   type UserVerification = "required" | "preferred" | "discouraged";
   type Factor = "first" | "second" | "either";
+  type Mediation = "silent" | "optional" | "conditional" | "required";
 
   /** `name` is used in error messages and must not be empty. */
   function coerceToBase64Url(thing: BinaryInput | Uint8Array | number[], name: string): string;
@@ -108,6 +109,7 @@ declare module "fido2-lib" {
     challenge: string;
     factor: Factor;
     userVerification?: UserVerification;
+    mediation?: Mediation;
   }
 
   type ExpectedAttestationResult = ExpectedAttestationResultFields & ExpectedOrigin;

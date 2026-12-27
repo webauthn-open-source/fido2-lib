@@ -1571,6 +1571,161 @@ describe("Fido2Lib", function() {
 		});
 	});
 
+	describe("mediation 'conditional'", function() {
+		const upRequired = "expected flag was not set: UP";
+		const upRequiredWithUv = "expected User Presence (UP) flag to be set if User Verification (UV) is set";
+		const upOrUvRequired = "expected User Presence (UP) or User Verification (UV) flag to be set and neither was";
+		const invalidMediation = "mediation should be 'silent', 'optional', 'conditional' or 'required'";
+		const conditional = (extra) => ({ factor: "either", mediation: "conditional", ...extra });
+		let serv;
+		beforeEach(function() {
+			serv = new Fido2Lib();
+		});
+
+		const registrationExpectations = (extra) => ({
+			challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+			origin: "https://localhost:8443",
+			...extra,
+		});
+
+		// 'none' attestation is unsigned, so the flags can be changed in place
+		function registration(flags) {
+			const src = h.lib.makeCredentialAttestationNoneResponse;
+			const attestationObject = new Uint8Array(coerceToArrayBuffer(src.response.attestationObject, "attestationObject").slice(0));
+			const { authData } = tools.cbor.decode(attestationObject);
+			// authData is the last item of the attestation object
+			attestationObject[attestationObject.length - authData.length + 32] = flags;
+			return { ...src, response: { ...src.response, attestationObject: attestationObject.buffer } };
+		}
+
+		const register = (flags, extra) => serv.attestationResult(registration(flags), registrationExpectations(extra));
+
+		// the flags are checked before the signature
+		function authenticate(flags, expectations) {
+			const { response } = h.lib.assertionResponse;
+			const authenticatorData = new Uint8Array(coerceToArrayBuffer(response.authenticatorData, "authenticatorData").slice(0));
+			authenticatorData[32] = flags;
+			return serv.assertionResult(
+				{ ...h.lib.assertionResponse, response: { ...response, authenticatorData: authenticatorData.buffer } },
+				Object.assign(expectations, {
+					challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+					publicKey: h.lib.assnPublicKey,
+					prevCounter: 362,
+					userHandle: null,
+				}),
+			);
+		}
+
+		[undefined, "silent", "optional", "required", "conditional"].forEach((mediation) => {
+			it(`checks UP and UV of a registration with mediation '${mediation}'`, async function() {
+				for (const factor of ["first", "second", "either"]) {
+					for (const userVerification of factor === "first" ? [undefined, "required"] : [undefined, "required", "preferred", "discouraged"]) {
+						for (const flags of [0x00, 0x01, 0x04, 0x05]) {
+							const upMissing = mediation !== "conditional" && !(flags & 0x01);
+							const uvMissing = (factor === "first" || userVerification === "required") && !(flags & 0x04);
+							const outcome = await register(0x40 | flags, { factor, userVerification, mediation }).then(() => "accepted", (err) => err.message);
+							const message = `${factor}, ${userVerification}, flags ${flags}: ${outcome}`;
+
+							if (upMissing || uvMissing) {
+								assert.isTrue(/\((UP|UV)\)|not set: (UP|UV)$/.test(outcome), message);
+							} else {
+								assert.strictEqual(outcome, "accepted", message);
+							}
+						}
+					}
+				}
+			});
+		});
+
+		it("names UV as the missing flag", async function() {
+			await assert.isRejected(register(0x40, conditional({ factor: "first" })), Error, "expected flag was not set: UV");
+			await assert.isRejected(register(0x41, conditional({ userVerification: "required" })), Error, "expected flag was not set: UV");
+		});
+
+		it("still checks AT, BE and BS", async function() {
+			assert.instanceOf(await register(0x48, conditional()), Fido2AttestationResult);
+			assert.instanceOf(await register(0x58, conditional()), Fido2AttestationResult);
+			await assert.isRejected(register(0x50, conditional()), Error, backupStateWithoutEligibility);
+			await assert.isRejected(register(0x54, conditional({ factor: "first" })), Error, backupStateWithoutEligibility);
+			await assert.isRejected(register(0x00, conditional()), Error);
+		});
+
+		it("throws on any other mediation and leaves the expectations unchanged", async function() {
+			for (const mediation of [null, "", "Conditional", "immediate", true, 0, ["conditional"]]) {
+				const expectations = registrationExpectations({ factor: "either", mediation });
+				await assert.isRejected(serv.attestationResult(registration(0x41), expectations), TypeError, invalidMediation);
+				assert.deepEqual(expectations, registrationExpectations({ factor: "either", mediation }));
+			}
+		});
+
+		it("still requires a valid factor that fits userVerification", async function() {
+			await assert.isRejected(register(0x45, { mediation: "conditional" }), TypeError, "expectedFactor should be 'first', 'second' or 'either'");
+			await assert.isRejected(
+				register(0x45, conditional({ factor: "first", userVerification: "preferred" })),
+				TypeError,
+				"factor 'first' requires userVerification 'required', use factor 'either' to accept responses without user verification",
+			);
+		});
+
+		it("ignores an inherited mediation", async function() {
+			const inherited = Object.assign(Object.create({ mediation: "conditional" }), registrationExpectations({ factor: "second" }));
+			await assert.isRejected(serv.attestationResult(registration(0x40), inherited), Error, upRequired);
+
+			Object.prototype.mediation = "conditional";
+			try {
+				await assert.isRejected(register(0x40, { factor: "second" }), Error, upRequired);
+				await assert.isRejected(register(0x44, { factor: "either" }), Error, upRequiredWithUv);
+			} finally {
+				delete Object.prototype.mediation;
+			}
+		});
+
+		it("ignores a mediation or flags sent by the client", async function() {
+			const extra = { mediation: "conditional", flags: ["UV-UP-optional"] };
+			const res = registration(0x44);
+			await assert.isRejected(
+				serv.attestationResult({ ...res, ...extra, response: { ...res.response, ...extra } }, registrationExpectations({ factor: "first" })),
+				Error,
+				upRequired,
+			);
+		});
+
+		it("removes mediation from the expectations like factor and userVerification", async function() {
+			const expectations = registrationExpectations(conditional({ userVerification: "required" }));
+			await serv.attestationResult(registration(0x44), expectations);
+			assert.deepEqual(Object.keys(expectations).sort(), ["challenge", "cryptoParams", "flags", "origin"]);
+
+			// so it has to be set again for the next registration
+			expectations.factor = "second";
+			await assert.isRejected(serv.attestationResult(registration(0x40), expectations), Error, upRequired);
+		});
+
+		[
+			["with mediation in the expectations", () => registrationExpectations({ mediation: "conditional" })],
+			["with expectations reused from a registration", async () => {
+				const expectations = registrationExpectations(conditional({ userVerification: "required" }));
+				await serv.attestationResult(registration(0x44), expectations);
+				delete expectations.cryptoParams; // not a valid expectation for assertions
+				return expectations;
+			}],
+		].forEach(([desc, getExpectations]) => {
+			it(`requires UP for an assertion ${desc}`, async function() {
+				for (const [flags, expected, message] of [
+					[0x00, { factor: "either" }, upOrUvRequired],
+					[0x04, { factor: "either" }, upRequiredWithUv],
+					[0x04, { factor: "either", userVerification: "required" }, upRequiredWithUv],
+					[0x00, { factor: "second" }, upRequired],
+					[0x04, { factor: "first" }, upRequired],
+				]) {
+					await assert.isRejected(authenticate(flags, Object.assign(await getExpectations(), expected)), Error, message);
+				}
+
+				const res = await authenticate(0x01, Object.assign(await getExpectations(), { factor: "either" }));
+				assert.instanceOf(res, Fido2AssertionResult);
+			});
+		});
+	});
+
 	describe("length of the authenticator data", function() {
 		const origin = "https://localhost:8443";
 		const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
