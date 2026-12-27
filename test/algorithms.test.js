@@ -140,6 +140,78 @@ async function recordVerifications(fn) {
 	return hashes;
 }
 
+const ecdsa = (namedCurve, hash) => ({ kty: 2, key: { name: "ECDSA", namedCurve }, sign: { name: "ECDSA", hash } });
+const rsa = (hash) => ({
+	kty: 3,
+	key: { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash },
+	sign: { name: "RSASSA-PKCS1-v1_5" },
+});
+const generated = {
+	ES256: { alg: -7, crv: 1, ...ecdsa("P-256", "SHA-256") },
+	ES384: { alg: -35, crv: 2, ...ecdsa("P-384", "SHA-384") },
+	ES512: { alg: -36, crv: 3, ...ecdsa("P-521", "SHA-512") },
+	EdDSA: { alg: -8, crv: 6, kty: 1, key: { name: "Ed25519" }, sign: { name: "Ed25519" } },
+	RS256: { alg: -257, ...rsa("SHA-256") },
+	RS384: { alg: -258, ...rsa("SHA-384") },
+};
+
+const cborEncoder = new tools.cbor.Encoder({ useRecords: false, useTag259ForMaps: false, tagUint8Array: false });
+
+function rawToDer(raw) {
+	const integer = (bytes) => {
+		const start = bytes.findIndex((b) => b !== 0);
+		const value = [...(bytes[start] & 0x80 ? [0] : []), ...bytes.slice(start)];
+		return [0x02, value.length, ...value];
+	};
+	const half = raw.length / 2;
+	const body = [...integer(raw.slice(0, half)), ...integer(raw.slice(half))];
+	return new Uint8Array([0x30, ...(body.length > 127 ? [0x81] : []), body.length, ...body]);
+}
+
+function coseKey({ kty, alg, crv }, jwk) {
+	const bytes = (value) => new Uint8Array(coerceToArrayBuffer(value, "jwk"));
+	const cose = new Map([[1, kty], [3, alg]]);
+	if (kty === 3) return cose.set(-1, bytes(jwk.n)).set(-2, bytes(jwk.e));
+	cose.set(-1, crv).set(-2, bytes(jwk.x));
+	return kty === 2 ? cose.set(-3, bytes(jwk.y)) : cose;
+}
+
+// the credential key signs with "hash" (default: the hash of its own algorithm), the statement claims "stmtAlg"
+async function registerPackedSelf(name, { stmtAlg = generated[name].alg, hash, extensions } = {}) {
+	const { subtle } = tools.webcrypto;
+	const params = generated[name];
+	const signHash = hash || params.sign.hash;
+	const keyParams = params.kty === 3 && hash ? { ...params.key, hash } : params.key;
+	const keys = await subtle.generateKey(keyParams, true, ["sign", "verify"]);
+	const cose = cborEncoder.encode(coseKey(params, await subtle.exportKey("jwk", keys.publicKey)));
+	const rawId = tools.randomValues(16);
+	const challenge = tools.base64.fromArrayBuffer(tools.randomValues(32).buffer, true);
+	const clientDataJSON = new TextEncoder().encode(JSON.stringify({ type: "webauthn.create", challenge, origin }));
+	const authData = new Uint8Array([
+		...new Uint8Array(await tools.hashDigest("localhost")),
+		extensions ? 0xC5 : 0x45,
+		...new Uint8Array(4 + 16),
+		0, rawId.length, ...rawId,
+		...cose,
+		...(extensions ? cborEncoder.encode(extensions) : []),
+	]);
+	const signed = new Uint8Array([...authData, ...new Uint8Array(await tools.hashDigest(clientDataJSON))]);
+	let sig = new Uint8Array(await subtle.sign({ ...params.sign, hash: signHash }, keys.privateKey, signed));
+	if (params.kty === 2) sig = rawToDer(sig);
+	const attestationObject = cborEncoder.encode({ fmt: "packed", attStmt: { alg: stmtAlg, sig }, authData });
+
+	return new Fido2Lib({ cryptoParams: [...allAlgorithms, -258] }).attestationResult(
+		{
+			rawId: rawId.buffer,
+			response: {
+				attestationObject: new Uint8Array(attestationObject).buffer,
+				clientDataJSON: clientDataJSON.buffer,
+			},
+		},
+		{ challenge, origin, factor: "first" },
+	);
+}
+
 describe("signature algorithms", function() {
 	beforeEach(function() {
 		ensureAttestationFormat(noneAttestation);
@@ -301,6 +373,51 @@ describe("signature algorithms", function() {
 		assert.strictEqual(jwk.kty, "OKP");
 		assert.strictEqual(jwk.crv, "Ed25519");
 		assert.strictEqual(jwk.alg, "EdDSA");
+	});
+
+	describe("packed self attestation alg", function() {
+		const algEntries = {
+			ES256: { algName: "ECDSA_w_SHA256", hashAlg: "SHA-256" },
+			ES384: { algName: "ECDSA_w_SHA384", hashAlg: "SHA-384" },
+			ES512: { algName: "ECDSA_w_SHA512", hashAlg: "SHA-512" },
+			EdDSA: { algName: "EdDSA", hashAlg: undefined },
+			RS256: { algName: "RSASSA-PKCS1-v1_5_w_SHA256", hashAlg: "SHA-256" },
+		};
+		Object.entries(algEntries).forEach(([name, algEntry]) => {
+			for (const extensions of [undefined, { credProtect: 2 }]) {
+				it(`accepts a matching ${name} key ${extensions ? "with" : "without"} extensions`, async function() {
+					const reg = await registerPackedSelf(name, { extensions });
+					assert.strictEqual(reg.audit.info.get("attestation-type"), "self");
+					assert.deepStrictEqual(reg.authnrData.get("alg"), algEntry);
+				});
+			}
+		});
+
+		// every signature here is valid for the claimed alg, so only the comparison with the key can fail
+		const mismatches = [
+			["ES256", { stmtAlg: -35, hash: "SHA-384" }, "alg ECDSA_w_SHA384 does not match credential public key algorithm -7"],
+			["ES256", { stmtAlg: -35, hash: "SHA-384", extensions: { credProtect: 2 } }, "alg ECDSA_w_SHA384 does not match credential public key algorithm -7"],
+			["ES384", { stmtAlg: -7, hash: "SHA-256" }, "alg ECDSA_w_SHA256 does not match credential public key algorithm -35"],
+			["EdDSA", { stmtAlg: -7 }, "alg ECDSA_w_SHA256 does not match credential public key algorithm -8"],
+			["RS384", { stmtAlg: -257, hash: "SHA-256" }, "alg RSASSA-PKCS1-v1_5_w_SHA256 does not match credential public key algorithm -258"],
+		];
+		mismatches.forEach(([name, options, message]) => {
+			it(`rejects alg ${options.stmtAlg} for an ${name} key ${options.extensions ? "with" : "without"} extensions`, function() {
+				return assert.isRejected(registerPackedSelf(name, options), Error, "packed attestation: " + message);
+			});
+		});
+
+		it("rejects a matching RS384 key as unknown algorithm", function() {
+			return assert.isRejected(registerPackedSelf("RS384"), Error, "packed attestation: unknown algorithm: -258");
+		});
+
+		it("validateFn compares alg before looking at the signature", function() {
+			const authnrData = new Map([
+				["alg", algEntries.ES384],
+				["credentialPublicKeyCose", new Uint8Array(cborEncoder.encode(new Map([[1, 2], [3, -7]]))).buffer],
+			]);
+			return assert.isRejected(packedAttestation.validateFn.call({ authnrData }), Error, "does not match credential public key algorithm -7");
+		});
 	});
 
 	describe("cryptoParams", function() {
