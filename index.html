@@ -87,6 +87,8 @@
 <li>Support for multiple simultaneous metadata services (e.g. FIDO MDS 1-3)</li>
 <li>Crypto families: ECDSA, RSA, EdDSA (Ed25519)</li>
 <li>x509 cert parsing, support for FIDO-related extensions, and NIST Public Key Interoperability Test Suite (PKITS) chain validation (from <a href="https://github.com/PeculiarVentures/PKI.js/">pki.js</a>)</li>
+<li>Passkeys: discoverable credentials, automatic passkey upgrades (<code>mediation: &quot;conditional&quot;</code>), and backup flags</li>
+<li>Accepts the result of the browser's <code>credential.toJSON()</code> directly</li>
 <li>Returns parsed and validated data, along with extra audit data for risk engines</li>
 <li>Support both CommonJS (<code>require</code>) and ESM (<code>import</code>) natively</li>
 </ul>
@@ -102,7 +104,7 @@
 </code></pre>
 <h3>Deno</h3>
 <p>Import the npm package directly:</p>
-<pre class="prettyprint source lang-ts"><code>import { Fido2Lib } from &quot;npm:fido2-lib@4&quot;;
+<pre class="prettyprint source lang-ts"><code>import { Fido2Lib } from &quot;npm:fido2-lib@5&quot;;
 </code></pre>
 <p>Or add it to your project, then import it from <code>&quot;fido2-lib&quot;</code> as in Node:</p>
 <pre class="prettyprint source lang-bash"><code>deno add npm:fido2-lib
@@ -116,7 +118,7 @@
 <pre class="prettyprint source lang-js"><code>// could also use one or more of the options below,
 // which just makes the options calls easier later on:
 const f2l = new Fido2Lib({
-    timeout: 42,
+    timeout: 300000,
     rpId: &quot;example.com&quot;,
     rpName: &quot;ACME&quot;,
     rpIcon: &quot;https://example.com/logo.png&quot;,
@@ -124,65 +126,80 @@ const f2l = new Fido2Lib({
     attestation: &quot;none&quot;,
     cryptoParams: [-7, -257, -8],
     authenticatorAttachment: &quot;platform&quot;,
-    authenticatorRequireResidentKey: false,
+    authenticatorResidentKey: &quot;preferred&quot;,
     authenticatorUserVerification: &quot;required&quot;
 });
 </code></pre>
 <p><strong>Registration:</strong></p>
-<pre class="prettyprint source lang-js"><code>const registrationOptions = await f2l.attestationOptions();
+<pre class="prettyprint source lang-js"><code>const registrationOptions = await f2l.attestationOptions({
+    user: {
+        id: &quot;dXNlci0xMjM0&quot;, // base64url or ArrayBuffer, without personal data like an email address
+        name: &quot;jane@example.com&quot;,
+        displayName: &quot;Jane&quot;
+    }
+});
 
-// make sure to add registrationOptions.user.id and registrationOptions.user.name
 // save the challenge in the session information...
+// the challenge and all ids are ArrayBuffers, encode them as base64url to store or send them,
+// e.g. with `coerceToBase64Url(registrationOptions.challenge, &quot;challenge&quot;)` from this package...
 // send registrationOptions to client and pass them in to `navigator.credentials.create()`...
 // get response back from client (clientAttestationResponse)
 
 const attestationExpectations = {
     challenge: &quot;33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w&quot;,
-    origin: &quot;https://localhost:8443&quot;,
-    factor: &quot;either&quot;
+    origin: &quot;https://example.com&quot;,
+    factor: &quot;first&quot;
 };
 const regResult = await f2l.attestationResult(clientAttestationResponse, attestationExpectations); // will throw on error
 
 // registration complete!
-// save publicKey and counter from regResult to user's info for future authentication calls
+// save these values to the user's info for future authentication calls:
+const credentialId = regResult.authnrData.get(&quot;credId&quot;); // ArrayBuffer
+const publicKey = regResult.authnrData.get(&quot;credentialPublicKeyPem&quot;);
+const counter = regResult.authnrData.get(&quot;counter&quot;);
 </code></pre>
 <p><strong>Authentication:</strong></p>
-<pre class="prettyprint source lang-js"><code>const authnOptions = await f2l.assertionOptions();
+<pre class="prettyprint source lang-js"><code>// optional: limit the login to the credentials of a known user
+const allowCredentials = [{
+    id: &quot;lTqW8H/lHJ4yT0nLOvsvKgcyJCeO8LdUjG5vkXpgO2b0XfyjLMejRvW5oslZtA4B/GgkO/qhTgoBWSlDqCng4Q==&quot;,
+    type: &quot;public-key&quot;,
+    transports: [&quot;internal&quot;]
+}];
+const authnOptions = await f2l.assertionOptions({ allowCredentials });
 
-// add allowCredentials to limit the number of allowed credential for the authentication process. For further details refer to webauthn specs: (https://www.w3.org/TR/webauthn-2/#dom-publickeycredentialrequestoptions-allowcredentials).
 // save the challenge in the session information...
+// the challenge and all ids are ArrayBuffers, encode them as base64url to store or send them,
+// e.g. with `coerceToBase64Url(authnOptions.challenge, &quot;challenge&quot;)` from this package...
 // send authnOptions to client and pass them in to `navigator.credentials.get()`...
 // get response back from client (clientAssertionResponse)
 
 const assertionExpectations = {
-    // Remove the following comment if allowCredentials has been added into authnOptions so the credential received will be validate against allowCredentials array.
-    // allowCredentials: [{
-    //     id: &quot;lTqW8H/lHJ4yT0nLOvsvKgcyJCeO8LdUjG5vkXpgO2b0XfyjLMejRvW5oslZtA4B/GgkO/qhTgoBWSlDqCng4Q==&quot;,
-    //     type: &quot;public-key&quot;,
-    //     transports: [&quot;usb&quot;]
-    // }],
+    allowCredentials, // only if it was passed to assertionOptions
     challenge: &quot;eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ&quot;,
-    origin: &quot;https://localhost:8443&quot;,
-    factor: &quot;either&quot;,
+    origin: &quot;https://example.com&quot;,
+    factor: &quot;first&quot;,
     publicKey: &quot;-----BEGIN PUBLIC KEY-----\n&quot; +
         &quot;MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERez9aO2wBAWO54MuGbEqSdWahSnG\n&quot; +
         &quot;MAg35BCNkaE3j8Q+O/ZhhKqTeIKm7El70EG6ejt4sg1ZaoQ5ELg8k3ywTg==\n&quot; +
         &quot;-----END PUBLIC KEY-----\n&quot;,
-    prevCounter: 362
+    prevCounter: 362,
+    userHandle: &quot;dXNlci0xMjM0&quot; // required: the user.id from the registration, compared if the client returns one
 };
 const authnResult = await f2l.assertionResult(clientAssertionResponse, assertionExpectations); // will throw on error
 
 // authentication complete!
 </code></pre>
 <p>For a real-life example, refer to <a href="https://github.com/OWASP/SSO_Project">OWASP Single Sign-On</a>.</p>
+<h2>Upgrading</h2>
+<p>If you are upgrading from an older major version, see <a href="https://github.com/webauthn-open-source/fido2-lib/blob/master/BREAKING_CHANGES.md">Breaking changes</a> for who is affected and what to do.</p>
 <h2>Contributing</h2>
 <h4>Setting up the environment</h4>
-<p>It's recommended to have both Deno (&gt;=1.20) and Node 16-18 available to be able to run all checks and tests.</p>
+<p>It's recommended to have both Deno 2 and Node.js 24 or 26 available to be able to run all checks and tests.</p>
 <h3>Before committing</h3>
 <p>Please run <code>npm run lint</code>, <code>npm run test</code> and <code>deno task test</code> before committing, to make sure every test and check passes.</p>
 <p>See <a href="/package.json">package.json</a> for available npm scripts, and <a href="/deno.jsonc">deno.jsonc</a> for available Deno tasks.</p>
 <p>Make sure to add tests if you add new features.</p>
-<p><strong>Important:</strong> Do not stage/commit <code>dist/main.js</code> and <code>dist/main.cjs</code>. These are generated and committed automatically by the CI-pipeline.</p>
+<p><strong>Important:</strong> Do not stage/commit <code>dist/main.js</code> and <code>dist/main.browser.js</code>. These are generated and committed automatically by the CI-pipeline.</p>
 <h3>Dependencies</h3>
 <p>When adding, removing or updating dependencies, start out with npm as usual. Then update <code>import_map.json</code> to the same versions shown by <code>npm list</code>, and run <code>deno task update-deps</code> to update the Deno lock-file.</p>
 <h3>Pull Request</h3>
@@ -208,7 +225,7 @@ Once you submit your PR, a team member will review your proposal. We may ask que
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 10:42:44 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 11:44:40 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
