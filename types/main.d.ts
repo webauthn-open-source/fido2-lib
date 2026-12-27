@@ -48,13 +48,17 @@ declare module "fido2-lib" {
     challengeSize?: number;
     authenticatorAttachment?: Attachment;
     authenticatorRequireResidentKey?: boolean;
+    authenticatorResidentKey?: ResidentKey;
     authenticatorUserVerification?: UserVerification;
     attestation?: Attestation;
     cryptoParams?: Array<number>;
+    hints?: Hint[];
+    attestationFormats?: string[];
   }
 
   interface AuthenticatorSelectionCriteria {
     authenticatorAttachment?: Attachment;
+    residentKey?: ResidentKey;
     requireResidentKey?: boolean;
     userVerification?: UserVerification;
   }
@@ -63,11 +67,13 @@ declare module "fido2-lib" {
     extensionOptions?: any;
     extraData?: string;
     excludeCredentials?: CredentialDescriptorInput[];
+    user?: UserInput;
   }
 
   interface AssertionOptions {
     extensionOptions?: any;
     extraData?: string;
+    allowCredentials?: CredentialDescriptorInput[];
   }
 
   interface PublicKeyCredentialCreationOptions {
@@ -77,6 +83,8 @@ declare module "fido2-lib" {
     pubKeyCredParams: Array<{ type: "public-key"; alg: number }>;
     timeout?: number;
     attestation?: Attestation;
+    attestationFormats?: string[];
+    hints?: Hint[];
     authenticatorSelection?: AuthenticatorSelectionCriteria;
     rawChallenge?: ArrayBuffer;
     excludeCredentials?: PublicKeyCredentialDescriptor[];
@@ -84,9 +92,12 @@ declare module "fido2-lib" {
   }
 
   type BinaryInput = string | ArrayBuffer;
-  type Attestation = "direct" | "indirect" | "none";
+  type Attestation = "direct" | "indirect" | "enterprise" | "none";
   type Attachment = "platform" | "cross-platform";
   type UserVerification = "required" | "preferred" | "discouraged";
+  type ResidentKey = "required" | "preferred" | "discouraged";
+  // other strings are allowed, but the known values are still suggested by editors
+  type Hint = "security-key" | "client-device" | "hybrid" | (string & {});
   type Factor = "first" | "second" | "either";
   type Mediation = "silent" | "optional" | "conditional" | "required";
 
@@ -155,6 +166,7 @@ declare module "fido2-lib" {
     attestation?: Attestation;
     userVerification?: UserVerification;
     rawChallenge?: ArrayBuffer;
+    hints?: Hint[];
     extensions?: any;
     allowCredentials?: PublicKeyCredentialDescriptor[];
   }
@@ -163,6 +175,12 @@ declare module "fido2-lib" {
     type: "public-key";
     id: ArrayBuffer;
     transports?: string[];
+  }
+
+  interface UserInput {
+    id: BinaryInput | Uint8Array;
+    name: string;
+    displayName?: string;
   }
 
   interface CredentialDescriptorInput {

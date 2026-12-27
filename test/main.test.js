@@ -253,7 +253,7 @@ describe("Fido2Lib", function() {
 				new Fido2Lib({
 					attestation: "foo",
 				});
-			}, TypeError, "expected attestation to be 'direct', 'indirect', or 'none', got: foo");
+			}, TypeError, "expected attestation to be 'direct', 'indirect', 'enterprise', or 'none', got: foo");
 		});
 
 		it("throws on bad attestation type", function() {
@@ -261,7 +261,7 @@ describe("Fido2Lib", function() {
 				new Fido2Lib({
 					attestation: -1,
 				});
-			}, TypeError, "expected attestation to be 'direct', 'indirect', or 'none', got: -1");
+			}, TypeError, "expected attestation to be 'direct', 'indirect', 'enterprise', or 'none', got: -1");
 		});
 
 		it("can config authenticatorAttachment to platform", function() {
@@ -518,7 +518,10 @@ describe("Fido2Lib", function() {
 		const id = tools.base64.fromArrayBuffer(credId.buffer, true);
 		const base64Id = tools.base64.fromArrayBuffer(credId.buffer);
 		const otherId = tools.base64.fromArrayBuffer(new Uint8Array(31).buffer, true);
-		const malformedIds = ["", "=", "==", "A", "AAAAA", "AA=", "AAA==", "AAAA=", "AA===", "A+_A", "AA AA", "AAAA\n", "AA=A", "\u00e4AAA"];
+		const malformedIds = ["", "=", "==", "A", "AAAAA", "AA=", "AAA==", "AAAA=", "AA===", "A+_A", "AA AA", "AAAA\n", "AA=A", "\u00e4AAA",
+			// decode to the same bytes as id
+			id.slice(0, -1) + "x", base64Id.replace("w==", "x=="),
+		];
 		const malformed = (field) => `expected '${field}' field of request to be a non-empty base64url or base64 String`;
 		const notAnId = "expected 'id' or 'rawId' field of request to be ArrayBuffer";
 		let registrationJson, loginJson, publicKey;
@@ -1302,6 +1305,251 @@ describe("Fido2Lib", function() {
 				appendBuffer(opts.rawChallenge, extraData),
 			);
 			assert.isTrue(arrayBufferEquals(challenge, calculatedChallenge), "extraData hashes match");
+		});
+	});
+
+	describe("residentKey option", function() {
+		const selection = async (opts) => (await new Fido2Lib(opts).attestationOptions()).authenticatorSelection;
+
+		Object.entries({ required: true, preferred: false, discouraged: false }).forEach(([residentKey, requireResidentKey]) => {
+			it(`sets residentKey and requireResidentKey for ${residentKey}`, async function() {
+				const expected = { residentKey, requireResidentKey };
+				assert.deepEqual(await selection({ authenticatorResidentKey: residentKey }), expected);
+				assert.deepEqual(await selection({
+					authenticatorResidentKey: residentKey,
+					authenticatorRequireResidentKey: requireResidentKey,
+				}), expected);
+			});
+
+			it(`throws if authenticatorRequireResidentKey contradicts ${residentKey}`, function() {
+				assert.throws(() => new Fido2Lib({
+					authenticatorResidentKey: residentKey,
+					authenticatorRequireResidentKey: !requireResidentKey,
+				}), TypeError, `expected authenticatorRequireResidentKey to be ${requireResidentKey} if authenticatorResidentKey is '${residentKey}'`);
+			});
+		});
+
+		it("doesn't set residentKey for authenticatorRequireResidentKey alone", async function() {
+			for (const requireResidentKey of [true, false]) {
+				assert.deepEqual(await selection({ authenticatorRequireResidentKey: requireResidentKey }), { requireResidentKey });
+			}
+			assert.isUndefined(await selection());
+		});
+
+		["foo", "", null, true].forEach((authenticatorResidentKey) => {
+			it(`throws on ${JSON.stringify(authenticatorResidentKey)}`, function() {
+				assert.throws(
+					() => new Fido2Lib({ authenticatorResidentKey }),
+					TypeError,
+					"expected authenticatorResidentKey to be 'required', 'preferred', or 'discouraged', got: " + authenticatorResidentKey,
+				);
+			});
+		});
+	});
+
+	describe("enterprise attestation option", function() {
+		it("is passed on and accepts a credential", async function() {
+			const serv = new Fido2Lib({ attestation: "enterprise" });
+			assert.strictEqual((await serv.attestationOptions()).attestation, "enterprise");
+			const res = await serv.attestationResult(h.lib.makeCredentialAttestationNoneResponse, {
+				challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+				origin: "https://localhost:8443",
+				factor: "either",
+			});
+			assert.instanceOf(res, Fido2AttestationResult);
+		});
+	});
+
+	describe("hints and attestationFormats options", function() {
+		it("are only set where they apply", async function() {
+			const serv = new Fido2Lib({ hints: ["hybrid", "future-hint"], attestationFormats: ["packed", "tpm"] });
+			const creation = await serv.attestationOptions();
+			assert.deepEqual(creation.hints, ["hybrid", "future-hint"]);
+			assert.deepEqual(creation.attestationFormats, ["packed", "tpm"]);
+			const request = await serv.assertionOptions();
+			assert.deepEqual(request.hints, ["hybrid", "future-hint"]);
+			assert.notProperty(request, "attestationFormats");
+		});
+
+		it("are omitted when not given", async function() {
+			const serv = new Fido2Lib();
+			for (const opts of [await serv.attestationOptions(), await serv.assertionOptions()]) {
+				assert.notProperty(opts, "hints");
+				assert.notProperty(opts, "attestationFormats");
+			}
+		});
+
+		it("pass on empty arrays", async function() {
+			const serv = new Fido2Lib({ hints: [], attestationFormats: [] });
+			const opts = await serv.attestationOptions();
+			assert.deepEqual(opts.hints, []);
+			assert.deepEqual(opts.attestationFormats, []);
+			assert.deepEqual((await serv.assertionOptions()).hints, []);
+		});
+
+		it("are copied", async function() {
+			const hints = ["hybrid"];
+			const attestationFormats = ["packed"];
+			const serv = new Fido2Lib({ hints, attestationFormats });
+			hints.push("changed");
+			attestationFormats.push("changed");
+			const first = await serv.attestationOptions();
+			first.hints.push("changed");
+			first.attestationFormats.push("changed");
+			(await serv.assertionOptions()).hints.push("changed");
+			const second = await serv.attestationOptions();
+			assert.deepEqual(second.hints, ["hybrid"]);
+			assert.deepEqual(second.attestationFormats, ["packed"]);
+			assert.deepEqual((await serv.assertionOptions()).hints, ["hybrid"]);
+		});
+
+		["hints", "attestationFormats"].forEach((name) => {
+			it(`throws on bad ${name}`, function() {
+				for (const val of [null, "packed", {}, [1], ["packed", null], new Array(1)]) {
+					assert.throws(() => new Fido2Lib({ [name]: val }), TypeError, `expected ${name} to be an array of strings`);
+				}
+			});
+		});
+	});
+
+	describe("user option", function() {
+		const serv = new Fido2Lib();
+		const createUser = async (user) => (await serv.attestationOptions({ user })).user;
+		const name = "alex@example.com";
+
+		it("returns the user with an ArrayBuffer id", async function() {
+			const user = await createUser({ id: "dGVzdA", name, displayName: "Alex Müller", extra: 1 });
+			assert.deepEqual(Object.keys(user), ["id", "name", "displayName"]);
+			assert.isTrue(arrayBufferEquals(user.id, new Uint8Array([0x74, 0x65, 0x73, 0x74]).buffer));
+			assert.strictEqual(user.name, name);
+			assert.strictEqual(user.displayName, "Alex Müller");
+		});
+
+		it("defaults displayName to an empty string", async function() {
+			assert.strictEqual((await createUser({ id: "dGVzdA", name })).displayName, "");
+		});
+
+		it("stays empty when not given", async function() {
+			assert.deepEqual((await serv.attestationOptions()).user, {});
+			assert.deepEqual(await createUser(undefined), {});
+		});
+
+		it("accepts base64url and base64 ids of every length", async function() {
+			for (let length = 1; length <= 64; length++) {
+				// 0xfb and 0xff produce the characters that differ between the alphabets
+				const bytes = new Uint8Array(length).map((_, i) => i % 2 ? 0xff : 0xfb);
+				const base64 = btoa(String.fromCharCode(...bytes));
+				const base64url = base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+				for (const id of [base64, base64url, bytes, bytes.buffer]) {
+					assert.isTrue(arrayBufferEquals((await createUser({ id, name })).id, bytes.buffer), `${id}`);
+				}
+			}
+		});
+
+		it("rejects strings that aren't base64url or base64", async function() {
+			for (const id of ["alex@example.com", "a b=", "A", "AAAAA", "QQ=", "QQ===", "AAA==", "AAAA=", "=", "Q=Q=", "dGVzdA\n", "Müll", "-_+/", "A".repeat(5e6) + "!"]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be a valid base64url string");
+			}
+		});
+
+		it("rejects strings that decode to the same id as another string", async function() {
+			for (const id of ["user01", "user02", "QR", "QR==", "AAB", "AAB="]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be a valid base64url string");
+			}
+		});
+
+		it("accepts exactly the endings an encoder produces", async function() {
+			const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+			for (const [start, padding] of [["/", "=="], ["AAA+/", "=="], ["A/", "="], ["+/+/A+", "="]]) {
+				for (const char of chars) {
+					const base64 = start + char;
+					const canonical = btoa(atob(base64 + padding)) === base64 + padding;
+					const base64url = base64.replace(/\+/g, "-").replace(/\//g, "_");
+					for (const id of [base64, base64 + padding, base64url, base64url + padding]) {
+						const accepted = await createUser({ id, name }).then(() => true, () => false);
+						assert.strictEqual(accepted, canonical, id);
+					}
+				}
+			}
+		});
+
+		it("rejects ids that aren't 1 to 64 bytes", async function() {
+			for (const id of ["", new ArrayBuffer(0)]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be 1 to 64 bytes, got: 0");
+			}
+			for (const id of ["A".repeat(87), new Uint8Array(65)]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be 1 to 64 bytes, got: 65");
+			}
+			await assert.isRejected(createUser({ id: "A".repeat(5e6), name }), TypeError, "expected user.id to be 1 to 64 bytes, got: 3750000");
+		});
+
+		Object.entries({
+			"null": [null, "expected user to be an object"],
+			"a string": ["alex", "expected user to be an object"],
+			"a missing id": [{ name }, "could not coerce 'user.id' to ArrayBuffer"],
+			"a numeric id": [{ id: 1, name }, "could not coerce 'user.id' to ArrayBuffer"],
+			"a missing name": [{ id: "dGVzdA" }, "expected user.name to be string, got: undefined"],
+			"a null displayName": [{ id: "dGVzdA", name, displayName: null }, "expected user.displayName to be string, got: object"],
+		}).forEach(([desc, [user, message]]) => {
+			it(`rejects ${desc}`, function() {
+				return assert.isRejected(createUser(user), TypeError, message);
+			});
+		});
+	});
+
+	describe("allowCredentials option", function() {
+		const serv = new Fido2Lib();
+		const type = "public-key";
+
+		it("returns allowCredentials with ArrayBuffer ids", async function() {
+			const id = new Uint8Array([1, 2, 3]).buffer;
+			const { allowCredentials } = await serv.assertionOptions({
+				allowCredentials: [{ type, id: "dGVzdA", transports: ["hybrid", "internal"], extra: 1 }, { type, id }],
+			});
+			assert.strictEqual(allowCredentials.length, 2);
+			assert.deepEqual(Object.keys(allowCredentials[0]), ["type", "id", "transports"]);
+			assert.isTrue(arrayBufferEquals(allowCredentials[0].id, new Uint8Array([0x74, 0x65, 0x73, 0x74]).buffer));
+			assert.deepEqual(allowCredentials[0].transports, ["hybrid", "internal"]);
+			assert.deepEqual(Object.keys(allowCredentials[1]), ["type", "id"]);
+			assert.isTrue(arrayBufferEquals(allowCredentials[1].id, id));
+		});
+
+		it("omits undefined and null, but passes on an empty array", async function() {
+			assert.notProperty(await serv.assertionOptions(), "allowCredentials");
+			assert.notProperty(await serv.assertionOptions({ allowCredentials: undefined }), "allowCredentials");
+			assert.notProperty(await serv.assertionOptions({ allowCredentials: null }), "allowCredentials");
+			assert.deepEqual((await serv.assertionOptions({ allowCredentials: [] })).allowCredentials, []);
+		});
+
+		it("can be used to validate the assertion", async function() {
+			const validate = async (id) => {
+				const { allowCredentials } = await serv.assertionOptions({ allowCredentials: [{ type, id }] });
+				return serv.assertionResult(h.lib.assertionResponse, {
+					challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+					origin: "https://localhost:8443",
+					factor: "either",
+					publicKey: h.lib.assnPublicKey,
+					prevCounter: 362,
+					userHandle: null,
+					allowCredentials,
+				});
+			};
+			assert.instanceOf(await validate(h.lib.assertionResponse.rawId), Fido2AssertionResult);
+			await assert.isRejected(validate("dGVzdA"), Error, "Credential ID does not match any value in allowCredentials");
+		});
+
+		Object.entries({
+			"a non-array": [{}, "expected NAME to be an array"],
+			"a null entry": [[null], "expected type of NAME[0] to be 'public-key'"],
+			"a wrong type": [[{ type, id: "dGVzdA" }, { type: "password", id: "dGVzdA" }], "expected type of NAME[1] to be 'public-key'"],
+			"non-string transports": [[{ type, id: "dGVzdA", transports: [1] }], "expected transports of NAME[0] to be an array of strings"],
+			"a missing id": [[{ type }], "could not coerce 'NAME[0].id' to ArrayBuffer"],
+			"an empty id": [[{ type, id: "" }], "expected id of NAME[0] to be non-empty"],
+		}).forEach(([desc, [credentials, message]]) => {
+			it(`rejects ${desc} like excludeCredentials`, async function() {
+				await assert.isRejected(serv.assertionOptions({ allowCredentials: credentials }), TypeError, message.replace("NAME", "allowCredentials"));
+				await assert.isRejected(serv.attestationOptions({ excludeCredentials: credentials }), TypeError, message.replace("NAME", "excludeCredentials"));
+			});
 		});
 	});
 
