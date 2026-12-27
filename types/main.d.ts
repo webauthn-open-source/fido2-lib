@@ -92,6 +92,7 @@ declare module "fido2-lib" {
   interface AttestationResult {
     id?: BinaryInput;
     rawId?: ArrayBuffer;
+    type?: string;
     transports?: string[];
     response: { clientDataJSON: BinaryInput; attestationObject: BinaryInput };
   }
@@ -151,6 +152,7 @@ declare module "fido2-lib" {
   interface AssertionResult {
     id?: BinaryInput;
     rawId?: ArrayBuffer;
+    type?: string;
     response: {
       clientDataJSON: BinaryInput;
       authenticatorData: BinaryInput;

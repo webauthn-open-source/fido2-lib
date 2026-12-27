@@ -604,6 +604,26 @@ describe("Fido2Lib", function() {
 			});
 		});
 
+		describe("credential type", function() {
+			const respond = (extra) => serv.attestationResult({ ...h.lib.makeCredentialAttestationNoneResponse, ...extra }, {
+				challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+				origin: "https://localhost:8443",
+				factor: "either",
+			});
+
+			it("accepts a missing type and 'public-key'", async function() {
+				for (const extra of [{}, { type: undefined }, { type: "public-key" }]) {
+					assert.instanceOf(await respond(extra), Fido2AttestationResult);
+				}
+			});
+
+			it("rejects any other type", async function() {
+				for (const type of ["password", "", null]) {
+					await assert.isRejected(respond({ type }), TypeError, "expected 'type' field of request to be 'public-key', got " + type);
+				}
+			});
+		});
+
 		describe("'tpm' attestation with an ECC key", function() {
 			function tpmEccResult(name) {
 				const fixture = tpmEccAttestation[name];
@@ -1102,6 +1122,29 @@ describe("Fido2Lib", function() {
 				},
 			);
 			assert.instanceOf(res, Fido2AssertionResult);
+		});
+
+		describe("credential type", function() {
+			const respond = (extra) => serv.assertionResult({ ...h.lib.assertionResponse, ...extra }, {
+				challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+				origin: "https://localhost:8443",
+				factor: "either",
+				publicKey: h.lib.assnPublicKey,
+				prevCounter: 362,
+				userHandle: null,
+			});
+
+			it("accepts a missing type and 'public-key'", async function() {
+				for (const extra of [{}, { type: undefined }, { type: "public-key" }]) {
+					assert.instanceOf(await respond(extra), Fido2AssertionResult);
+				}
+			});
+
+			it("rejects any other type", async function() {
+				for (const type of ["password", "", null]) {
+					await assert.isRejected(respond({ type }), TypeError, "expected 'type' field of request to be 'public-key', got " + type);
+				}
+			});
 		});
 
 		describe("with several expected origins", function() {

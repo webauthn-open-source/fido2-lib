@@ -340,6 +340,26 @@ describe("attestation validation", function() {
 					}, TypeError, "expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId object and id undefined");
 				});
 
+				it("accepts a missing type and 'public-key'", function() {
+					assert.notProperty(attResp.request, "type");
+					assert.isTrue(attResp.validateCreateRequest());
+					for (const type of [undefined, "public-key"]) {
+						attResp.request.type = type;
+						assert.isTrue(attResp.validateCreateRequest());
+					}
+				});
+
+				it("throws if type is not 'public-key'", function() {
+					for (const type of ["password", "Public-Key", "", null, 0, false, {}, ["public-key"]]) {
+						attResp.request.type = type;
+						attResp.audit.validRequest = false;
+						assert.throws(() => {
+							attResp.validateCreateRequest();
+						}, TypeError, "expected 'type' field of request to be 'public-key', got " + type);
+						assert.isFalse(attResp.audit.validRequest);
+					}
+				});
+
 				it("throws if response.attestationObject is undefined", function() {
 					delete attResp.request.response.attestationObject;
 					assert.throws(() => {
@@ -1101,6 +1121,26 @@ describe("assertion validation", function() {
 			assert.throws(() => {
 				assnResp.validateAssertionResponse();
 			}, TypeError, "expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId object and id undefined");
+		});
+
+		it("accepts a missing type and 'public-key'", function() {
+			assert.notProperty(assnResp.request, "type");
+			assert.isTrue(assnResp.validateAssertionResponse());
+			for (const type of [undefined, "public-key"]) {
+				assnResp.request.type = type;
+				assert.isTrue(assnResp.validateAssertionResponse());
+			}
+		});
+
+		it("throws if type is not 'public-key'", function() {
+			for (const type of ["password", "Public-Key", "", null, 0, false, {}, ["public-key"]]) {
+				assnResp.request.type = type;
+				assnResp.audit.validRequest = false;
+				assert.throws(() => {
+					assnResp.validateAssertionResponse();
+				}, TypeError, "expected 'type' field of request to be 'public-key', got " + type);
+				assert.isFalse(assnResp.audit.validRequest);
+			}
 		});
 
 		it("throws if response.signature is undefined", function() {
