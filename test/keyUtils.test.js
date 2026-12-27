@@ -3,7 +3,7 @@ import { assert, use } from "chai";
 import * as chaiAsPromised from "chai-as-promised";
 
 // Helpers
-import { PublicKey, coseAlgToHashStr, coseAlgToStr, tools } from "../lib/main.js";
+import { PublicKey, appendBuffer, coseAlgToHashStr, coseAlgToStr, tools } from "../lib/main.js";
 
 import * as h from "./helpers/fido2-helpers.js";
 import { cosePublicKey } from "./fixtures/cosePublicKey.js";
@@ -244,6 +244,13 @@ describe("key utils", function() {
 					const pem = await k.toPem();
 					assert.equal(pem, cosePublicKey.examplePem);
 				});
+			});
+
+			it("can import cose public key followed by other CBOR data items", async function() {
+				const cose = appendBuffer(tools.base64.toArrayBuffer(cosePublicKey.exampleBase64), new Uint8Array([0xa0, 0x00]).buffer);
+				const k = new PublicKey();
+				await k.fromCose(cose);
+				assert.equal(await k.toPem(), cosePublicKey.examplePem);
 			});
 
 			describe("throws on invalid cose data 1", function() {

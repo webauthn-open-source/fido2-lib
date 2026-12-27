@@ -25,6 +25,7 @@ import {
 	MdsEntry,
 	noneAttestation,
 	packedAttestation,
+	PublicKey,
 	tools,
 	tpmAttestation,
 	Fido2Lib
@@ -1520,6 +1521,118 @@ describe("Fido2Lib", function() {
 			it("rejects an assertion with BS but not BE", function() {
 				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
 			});
+		});
+	});
+
+	describe("length of the authenticator data", function() {
+		const origin = "https://localhost:8443";
+		const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+		const concat = (...parts) => Uint8Array.from(parts.flatMap((part) => [...part]));
+		const text = (value) => concat([0x60 + value.length], new TextEncoder().encode(value));
+		const credProtect = concat([0xa1], text("credProtect"), [0x03]);
+		const both = concat([0xa2], text("credProtect"), [0x03], text("hmac-secret"), [0xf5]);
+		const hmacSecret = concat([0xa1], text("hmac-secret"), [0x58, 48], new Uint8Array(48).fill(0xa1));
+		const credId = new Uint8Array(32).fill(1);
+		const keys = {};
+
+		before(async function() {
+			const { subtle } = tools.webcrypto;
+			const usages = ["sign", "verify"];
+			const bytes = (value) => new Uint8Array(tools.base64.toArrayBuffer(value, true));
+
+			const ec = await subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, usages);
+			const { x, y } = await subtle.exportKey("jwk", ec.publicKey);
+			keys["P-256"] = {
+				cose: concat([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 32], bytes(x), [0x22, 0x58, 32], bytes(y)),
+			};
+
+			const rsa = await subtle.generateKey(
+				{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+				true,
+				usages,
+			);
+			const { n } = await subtle.exportKey("jwk", rsa.publicKey);
+			keys.RSA = {
+				cose: concat([0xa4, 0x01, 0x03, 0x03, 0x39, 0x01, 0x00, 0x20, 0x59, 0x01, 0x00], bytes(n), [0x21, 0x43, 1, 0, 1]),
+				privateKey: rsa.privateKey,
+				pem: await (await new PublicKey().fromCryptoKey(rsa.publicKey)).toPem(),
+			};
+		});
+
+		const clientData = (type) => new TextEncoder().encode(JSON.stringify({ type, challenge, origin })).buffer;
+		const authData = async (flags, ...rest) =>
+			concat(new Uint8Array(await tools.hashDigest("localhost")), [flags, 0, 0, 0, 1], ...rest);
+
+		async function register(keyType, flags, ...rest) {
+			const data = await authData(flags, new Uint8Array(16), [0, credId.length], credId, keys[keyType].cose, ...rest);
+			const res = await new Fido2Lib().attestationResult({
+				rawId: credId.buffer,
+				response: {
+					attestationObject: Uint8Array.from(tools.cbor.encode({ fmt: "none", attStmt: {}, authData: data })).buffer,
+					clientDataJSON: clientData("webauthn.create"),
+				},
+			}, { challenge, origin, factor: "either" });
+			return res.authnrData;
+		}
+
+		async function login(flags, ...rest) {
+			const authenticatorData = (await authData(flags, ...rest)).buffer;
+			const clientDataJSON = clientData("webauthn.get");
+			const res = await new Fido2Lib().assertionResult({
+				rawId: credId.buffer,
+				response: {
+					authenticatorData,
+					clientDataJSON,
+					signature: await tools.webcrypto.subtle.sign(
+						"RSASSA-PKCS1-v1_5",
+						keys.RSA.privateKey,
+						appendBuffer(authenticatorData, await tools.hashDigest(clientDataJSON)),
+					),
+				},
+			}, { challenge, origin, factor: "either", publicKey: keys.RSA.pem, prevCounter: 0, userHandle: null });
+			return res.authnrData;
+		}
+
+		const atEnd = "authnrDataArrayBuffer has unexpected bytes at the end, but the ED flag is not set";
+		const afterExtensions = "authnrDataArrayBuffer has unexpected bytes after the extensions";
+
+		["P-256", "RSA"].forEach((keyType) => {
+			it(`returns only the credential public key and the extensions of a registration (${keyType})`, async function() {
+				const without = await register(keyType, 0x41);
+				assert.isUndefined(without.get("webAuthnExtensions"));
+				const withOne = await register(keyType, 0xc1, credProtect);
+				assert.deepEqual(withOne.get("webAuthnExtensions"), [{ credProtect: 3 }]);
+				const withBoth = await register(keyType, 0xc1, both);
+				assert.deepEqual(withBoth.get("webAuthnExtensions"), [{ credProtect: 3, "hmac-secret": true }]);
+
+				for (const authnrData of [without, withOne, withBoth]) {
+					assert.instanceOf(authnrData.get("credentialPublicKeyCose"), ArrayBuffer);
+					assert.deepEqual(new Uint8Array(authnrData.get("credentialPublicKeyCose")), keys[keyType].cose);
+				}
+			});
+
+			it(`rejects a registration with unexpected data (${keyType})`, async function() {
+				await assert.isRejected(register(keyType, 0x41, credProtect), Error, atEnd);
+				await assert.isRejected(register(keyType, 0xc1), Error, "extensions missing");
+				await assert.isRejected(register(keyType, 0xc1, [0x80]), Error, "extensions are not a CBOR map");
+				await assert.isRejected(register(keyType, 0xc1, both.slice(0, -1)), Error, "CBOR data item is truncated");
+				await assert.isRejected(register(keyType, 0xc1, both, [0x00]), Error, afterExtensions);
+			});
+		});
+
+		it("returns the extensions of an assertion", async function() {
+			assert.isUndefined((await login(0x01)).get("webAuthnExtensions"));
+			const [extensions, ...others] = (await login(0x81, hmacSecret)).get("webAuthnExtensions");
+			assert.deepEqual([...extensions["hmac-secret"]], new Array(48).fill(0xa1));
+			assert.isEmpty(others);
+		});
+
+		it("rejects an assertion with unexpected data", async function() {
+			await assert.isRejected(login(0x01, hmacSecret), Error, atEnd);
+			await assert.isRejected(login(0x81), Error, "extensions missing");
+			await assert.isRejected(login(0x81, [0x00]), Error, "extensions are not a CBOR map");
+			await assert.isRejected(login(0x81, hmacSecret.slice(0, -1)), Error, "CBOR data item is truncated");
+			await assert.isRejected(login(0x81, hmacSecret, credProtect), Error, afterExtensions);
 		});
 	});
 
