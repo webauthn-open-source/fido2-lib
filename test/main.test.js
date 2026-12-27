@@ -352,7 +352,7 @@ describe("Fido2Lib", function() {
 
 		it("can config cryptoParams value", function() {
 			const fs = new Fido2Lib();
-			assert.deepEqual(fs.config.cryptoParams, [-7, -257]);
+			assert.deepEqual(fs.config.cryptoParams, [-7, -257, -8]);
 		});
 
 		it("throws on bad cryptoParams", function() {
