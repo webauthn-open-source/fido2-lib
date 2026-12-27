@@ -5,6 +5,7 @@ import * as chaiAsPromised from "chai-as-promised";
 // Helpers
 
 import { coerceToArrayBuffer, tools } from "../lib/main.js";
+import { cosePublicKey } from "./fixtures/cosePublicKey.js";
 
 // Test subject
 import { parseAttestationObject, parseAuthenticatorData, parseAuthnrAttestationResponse } from "../lib/main.js";
@@ -143,6 +144,11 @@ describe("bad attestationObject", function() {
 });
 
 describe("bad authenticatorData", function() {
+	const authData = (flags, ...rest) => Uint8Array.from([...new Uint8Array(32), flags, 0, 0, 0, 0, ...rest]).buffer;
+	const cose = new Uint8Array(tools.base64.toArrayBuffer(cosePublicKey.exampleBase64));
+	const credential = [...new Uint8Array(16), 0, 1, 0, ...cose];
+	const credProtect = [0xa1, 0x6b, ...new TextEncoder().encode("credProtect"), 0x03];
+
 	it("zero length ArrayBuffer", async function() {
 		const err = await assert.isRejected(
 			parseAuthenticatorData(new ArrayBuffer(0)),
@@ -184,7 +190,68 @@ describe("bad authenticatorData", function() {
 		);
 		assert.isFalse(err instanceof RangeError);
 	});
-	it("ED flag set, but no extension data"); // priority
+	it("ED flag set, but no extension data", async function() {
+		await assert.isRejected(parseAuthenticatorData(authData(0x81)), Error, "extensions missing");
+		await assert.isRejected(parseAuthenticatorData(authData(0xc1, ...credential)), Error, "extensions missing");
+	});
+	it("ED flag not set, but data at the end", async function() {
+		const message = "authnrDataArrayBuffer has unexpected bytes at the end, but the ED flag is not set";
+		for (const rest of [[0x00], [0xa0], credProtect]) {
+			await assert.isRejected(parseAuthenticatorData(authData(0x01, ...rest)), Error, message);
+			await assert.isRejected(parseAuthenticatorData(authData(0x41, ...credential, ...rest)), Error, message);
+		}
+	});
+	it("extensions are not a map", async function() {
+		for (const rest of [[0x00], [0x80], [0x40], [0xf6], [0xff], [0x81, ...credProtect]]) {
+			await assert.isRejected(parseAuthenticatorData(authData(0x81, ...rest)), Error, "extensions are not a CBOR map");
+			await assert.isRejected(parseAuthenticatorData(authData(0xc1, ...credential, ...rest)), Error, "extensions are not a CBOR map");
+		}
+	});
+	it("data after the extensions", async function() {
+		const message = "authnrDataArrayBuffer has unexpected bytes after the extensions";
+		for (const rest of [[0x00], [0xa0], credProtect]) {
+			await assert.isRejected(parseAuthenticatorData(authData(0x81, ...credProtect, ...rest)), Error, message);
+			await assert.isRejected(parseAuthenticatorData(authData(0xc1, ...credential, ...credProtect, ...rest)), Error, message);
+		}
+	});
+	it("truncated extensions", async function() {
+		for (let length = 1; length < credProtect.length; length++) {
+			await assert.isRejected(parseAuthenticatorData(authData(0x81, ...credProtect.slice(0, length))), Error, "CBOR data item is truncated");
+		}
+	});
+	it("truncated publicKey", async function() {
+		for (let length = 19; length < credential.length; length++) {
+			await assert.isRejected(parseAuthenticatorData(authData(0x41, ...credential.slice(0, length))), Error, "CBOR data item is truncated");
+		}
+	});
+	it("huge lengths", async function() {
+		const max = new Array(8).fill(0xff);
+		const huge = [
+			[0xbb, ...max], // map
+			[0xbb, 0x80, 0, 0, 0, 0, 0, 0, 0], // 2^63 entries, so 2^64 items
+			[0xba, 0xff, 0xff, 0xff, 0xff],
+			[0xa1, 0x00, 0x9b, ...max], // array
+			[0xa1, 0x00, 0x5b, ...max], // byte string
+			[0xa1, 0x00, 0x7b, ...max.slice(1), 0xf5], // text string, would lead back to the start in 64 bits
+			[0xa1, 0x00, 0x5b, 0, 0, 0, 1, 0, 0, 0, 0], // byte string, would be empty in 32 bits
+		];
+		for (const item of huge) {
+			await assert.isRejected(parseAuthenticatorData(authData(0x81, ...item, 0x00)), Error, "CBOR data item is truncated");
+			await assert.isRejected(parseAuthenticatorData(authData(0x41, ...credential.slice(0, 19), ...item, 0x00)), Error, "CBOR data item is truncated");
+		}
+	});
+	it("indefinite and reserved lengths", async function() {
+		for (const item of [[0xbf, 0xff], [0xa1, 0x00, 0x9f, 0xff], [0xa1, 0x00, 0x5f, 0xff], [0xbc]]) {
+			const message = "CBOR data item has an indefinite or invalid length";
+			await assert.isRejected(parseAuthenticatorData(authData(0x81, ...item)), Error, message);
+			await assert.isRejected(parseAuthenticatorData(authData(0x41, ...credential.slice(0, 19), ...item)), Error, message);
+		}
+	});
+	it("deeply nested, but truncated extensions", async function() {
+		const buf = new Uint8Array(1000000).fill(0x81);
+		buf.set(new Uint8Array(authData(0x81, 0xa1, 0x00)));
+		await assert.isRejected(parseAuthenticatorData(buf.buffer), Error, "CBOR data item is truncated");
+	});
 	it("AT flag set, but random data"); // priority
 	it("ED flag set, but random data"); // priority
 	it("RFU1 set");
@@ -192,6 +259,27 @@ describe("bad authenticatorData", function() {
 	it("RFU4 set");
 	it("RFU5 set");
 	it("publicKey is random bytes"); // priority
+});
+
+describe("extensions in authenticatorData", function() {
+	const authData = (...extensions) => Uint8Array.from([...new Uint8Array(32), 0x81, 0, 0, 0, 0, ...extensions]).buffer;
+
+	it("can be empty", async function() {
+		assert.deepEqual((await parseAuthenticatorData(authData(0xa0))).get("webAuthnExtensions"), [{}]);
+	});
+	it("can contain every kind of data item", async function() {
+		const value = {
+			ints: [0, 23, 24, 255, 256, 65536, 2 ** 40, -1, -500],
+			simple: [true, false, null, 1.5, 1.1],
+			text: ["", "é", "x".repeat(300)],
+			nested: { empty: [[], {}], map: { a: [{ b: [1] }] } },
+		};
+		assert.deepEqual((await parseAuthenticatorData(authData(...tools.cbor.encode(value)))).get("webAuthnExtensions"), [value]);
+	});
+	it("can contain bytes that look like other data items", async function() {
+		const [ext] = (await parseAuthenticatorData(authData(0xa1, 0x61, 0x61, 0x58, 0x03, 0xbf, 0xc1, 0x9b))).get("webAuthnExtensions");
+		assert.deepEqual([...ext.a], [0xbf, 0xc1, 0x9b]);
+	});
 });
 
 describe("CBOR tags", function() {
@@ -222,6 +310,10 @@ describe("CBOR tags", function() {
 		const parsed = await parseAttestationObject(attestationObject(attStmt, [0xd8, 0x40, 0x58, 37, ...authData(0x01)]));
 		assert.strictEqual(parsed.get("sig").byteLength, 1);
 		assert.strictEqual(parsed.get("rawAuthnrData").byteLength, 37);
+
+		const extensions = [0xa1, ...cbor("ext"), 0xd8, 0x40, 0x41, 0x05];
+		const [{ ext }] = (await parseAuthenticatorData(Uint8Array.from(authData(0x81, ...extensions)).buffer)).get("webAuthnExtensions");
+		assert.deepEqual([...ext], [5]);
 	});
 });
 

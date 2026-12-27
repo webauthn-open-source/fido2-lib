@@ -89,9 +89,13 @@ declare module "fido2-lib" {
   type UserVerification = "required" | "preferred" | "discouraged";
   type Factor = "first" | "second" | "either";
 
+  /** `name` is used in error messages and must not be empty. */
+  function coerceToBase64Url(thing: BinaryInput | Uint8Array | number[], name: string): string;
+
   interface AttestationResult {
     id?: BinaryInput;
     rawId?: ArrayBuffer;
+    type?: string;
     transports?: string[];
     response: { clientDataJSON: BinaryInput; attestationObject: BinaryInput };
   }
@@ -151,6 +155,7 @@ declare module "fido2-lib" {
   interface AssertionResult {
     id?: BinaryInput;
     rawId?: ArrayBuffer;
+    type?: string;
     response: {
       clientDataJSON: BinaryInput;
       authenticatorData: BinaryInput;

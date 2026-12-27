@@ -7,8 +7,9 @@ import {
 } from "@std/assert";
 
 // Inject mocha equivalents in global
-import { afterEach, beforeEach, describe, it } from "test_suite";
+import { afterEach, beforeAll, beforeEach, describe, it } from "test_suite";
 globalThis.afterEach = afterEach;
+globalThis.before = beforeAll;
 globalThis.beforeEach = beforeEach;
 globalThis.describe = describe;
 
@@ -32,10 +33,21 @@ globalThis.it = Object.assign(
 	}
 );
 
+// Like chai, refuse values that cannot be empty
+const countItems = (a) => {
+	if (typeof a === "string" || Array.isArray(a)) return a.length;
+	if (a instanceof Map || a instanceof Set) return a.size;
+	if (typeof a !== "object" || a === null || a instanceof WeakMap || a instanceof WeakSet) {
+		throw new TypeError("isEmpty expects a string, a collection or an object");
+	}
+	return Object.keys(a).length;
+};
+
 // Generate chai-style asserts
 const assert = Object.assign(() => {}, {
 	equal: (a, b) => assertEquals(a, b),
 	deepEqual: (a, b) => assertEquals(a, b),
+	deepStrictEqual: (a, b) => assertEquals(a, b),
 	strictEqual: (a, b) => assertEquals(a, b),
 	instanceOf: (a, b) => assertEquals(true, a instanceof b),
 	typeOf: (a, b) => assertEqual(a, typeof b),
@@ -55,6 +67,8 @@ const assert = Object.assign(() => {}, {
 	isNull: (a) => assertStrictEquals(a, null),
 	isFalse: (a) => assertStrictEquals(a, false),
 	isDefined: (a) => assertEquals(typeof a !== "undefined", true),
+	isEmpty: (a) => assertEquals(countItems(a), 0),
+	notProperty: (a, b) => assertEquals(b in a, false),
 	include: (a, b) => assertEquals(true, a.includes(b)),
 });
 

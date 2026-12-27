@@ -7,6 +7,7 @@ import * as h from "./helpers/fido2-helpers.js";
 import { Stub } from "./helpers/stub.js";
 import { packedSelfAttestationResponse } from "./fixtures/packedSelfAttestationData.js";
 import { tpmEccAttestation } from "./fixtures/tpmEccAttestation.js";
+import { safetyNet } from "./fixtures/jwsCertificateHash.js";
 
 
 // Test subject
@@ -25,6 +26,7 @@ import {
 	MdsEntry,
 	noneAttestation,
 	packedAttestation,
+	PublicKey,
 	tools,
 	tpmAttestation,
 	Fido2Lib
@@ -71,6 +73,10 @@ function restoreAttestationFormats() {
 		appleAttestation.validateFn
 	);
 }
+
+// raw authenticator data flag bits: UP 0x01, BE 0x08, BS 0x10
+const validBackupFlags = [["neither BE nor BS", 0x01], ["BE only", 0x09], ["BE and BS", 0x19]];
+const backupStateWithoutEligibility = "expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set";
 
 describe("Fido2Lib", function() {
 	it("can create FIDO server object", function() {
@@ -553,6 +559,73 @@ describe("Fido2Lib", function() {
 			);
 		});
 
+		describe("credential id length", function() {
+			// swaps the credential id of a 'none' attestation, which has no signature over it
+			function resultWithCredIdLength(length) {
+				const { response } = h.lib.makeCredentialAttestationNoneResponse;
+				const attestation = tools.cbor.decode(new Uint8Array(response.attestationObject));
+				const authData = new Uint8Array(attestation.authData);
+				const oldLength = (authData[53] << 8) | authData[54];
+				const rawId = new Uint8Array(length).fill(0xa5);
+				attestation.authData = new Uint8Array([
+					...authData.slice(0, 53),
+					length >> 8,
+					length & 0xff,
+					...rawId,
+					...authData.slice(55 + oldLength),
+				]);
+
+				return serv.attestationResult(
+					{
+						rawId: rawId.buffer,
+						response: {
+							attestationObject: new Uint8Array(tools.cbor.encode(attestation)).buffer,
+							clientDataJSON: response.clientDataJSON,
+						},
+					},
+					{
+						challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+						origin: "https://localhost:8443",
+						factor: "either",
+					},
+				);
+			}
+
+			it("validates a credential id of 1023 bytes", async function() {
+				const res = await resultWithCredIdLength(1023);
+				assert.instanceOf(res, Fido2AttestationResult);
+				assert.strictEqual(res.authnrData.get("credId").byteLength, 1023);
+			});
+
+			it("rejects a credential id of 1024 bytes", function() {
+				return assert.isRejected(
+					resultWithCredIdLength(1024),
+					Error,
+					"authnrData credId should be at most 1023 bytes, got 1024",
+				);
+			});
+		});
+
+		describe("credential type", function() {
+			const respond = (extra) => serv.attestationResult({ ...h.lib.makeCredentialAttestationNoneResponse, ...extra }, {
+				challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+				origin: "https://localhost:8443",
+				factor: "either",
+			});
+
+			it("accepts a missing type and 'public-key'", async function() {
+				for (const extra of [{}, { type: undefined }, { type: "public-key" }]) {
+					assert.instanceOf(await respond(extra), Fido2AttestationResult);
+				}
+			});
+
+			it("rejects any other type", async function() {
+				for (const type of ["password", "", null]) {
+					await assert.isRejected(respond({ type }), TypeError, "expected 'type' field of request to be 'public-key', got " + type);
+				}
+			});
+		});
+
 		describe("'tpm' attestation with an ECC key", function() {
 			function tpmEccResult(name) {
 				const fixture = tpmEccAttestation[name];
@@ -695,6 +768,19 @@ describe("Fido2Lib", function() {
 				);
 				return res;
 			});
+		});
+
+		it("validates 'android-safetynet' attestation if the certificate is signed with another hash than the response", async function() {
+			const res = await new Fido2Lib().attestationResult({
+				rawId: coerceToArrayBuffer(safetyNet.rawId, "rawId"),
+				response: safetyNet,
+			}, {
+				challenge: safetyNet.challenge,
+				origin: "https://example.com",
+				factor: "either",
+			});
+			assert.isTrue(res.authnrData.get("payload").ctsProfileMatch);
+			assert.isTrue(res.audit.complete);
 		});
 
 		describe("forged 'android-safetynet' attestation", function() {
@@ -903,6 +989,38 @@ describe("Fido2Lib", function() {
 			);
 		});
 
+		describe("backup flags", function() {
+			// 'none' attestation is unsigned, so the flags can be changed in place
+			function resultWithFlags(flags) {
+				const src = h.lib.makeCredentialAttestationNoneResponse;
+				const attestationObject = new Uint8Array(coerceToArrayBuffer(src.response.attestationObject, "attestationObject").slice(0));
+				const { authData } = tools.cbor.decode(attestationObject);
+				// authData is the last item of the attestation object, AT (0x40) stays set
+				attestationObject[attestationObject.length - authData.length + 32] = 0x40 | flags;
+
+				return serv.attestationResult(
+					{ ...src, response: { ...src.response, attestationObject: attestationObject.buffer } },
+					{
+						challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+						origin: "https://localhost:8443",
+						factor: "either",
+					},
+				);
+			}
+
+			validBackupFlags.forEach(([desc, flags]) => {
+				it(`validates a credential request with ${desc}`, async function() {
+					const res = await resultWithFlags(flags);
+					assert.instanceOf(res, Fido2AttestationResult);
+					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], 0x40 | flags);
+				});
+			});
+
+			it("rejects a credential request with BS but not BE", function() {
+				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			});
+		});
+
 		it("catches bad requests");
 	});
 
@@ -1004,6 +1122,44 @@ describe("Fido2Lib", function() {
 
 			const res = await serv.assertionResult(h.lib.assertionResponse, expectations);
 			assert.instanceOf(res, Fido2AssertionResult);
+		});
+
+		it("valid assertion with a credential id longer than 1023 bytes", async function() {
+			const res = await serv.assertionResult(
+				{ ...h.lib.assertionResponse, rawId: new ArrayBuffer(1024) },
+				{
+					challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+					origin: "https://localhost:8443",
+					factor: "either",
+					publicKey: h.lib.assnPublicKey,
+					prevCounter: 362,
+					userHandle: null,
+				},
+			);
+			assert.instanceOf(res, Fido2AssertionResult);
+		});
+
+		describe("credential type", function() {
+			const respond = (extra) => serv.assertionResult({ ...h.lib.assertionResponse, ...extra }, {
+				challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+				origin: "https://localhost:8443",
+				factor: "either",
+				publicKey: h.lib.assnPublicKey,
+				prevCounter: 362,
+				userHandle: null,
+			});
+
+			it("accepts a missing type and 'public-key'", async function() {
+				for (const extra of [{}, { type: undefined }, { type: "public-key" }]) {
+					assert.instanceOf(await respond(extra), Fido2AssertionResult);
+				}
+			});
+
+			it("rejects any other type", async function() {
+				for (const type of ["password", "", null]) {
+					await assert.isRejected(respond({ type }), TypeError, "expected 'type' field of request to be 'public-key', got " + type);
+				}
+			});
 		});
 
 		describe("with several expected origins", function() {
@@ -1323,6 +1479,174 @@ describe("Fido2Lib", function() {
 				TypeError,
 				"userVerification should be 'required', 'preferred' or 'discouraged'",
 			);
+		});
+
+		describe("backup flags", function() {
+			const { response } = h.lib.assertionResponse;
+			let pair, publicKey;
+			before(async function() {
+				const { subtle } = tools.webcrypto;
+				pair = await subtle.generateKey(
+					{
+						name: "RSASSA-PKCS1-v1_5",
+						modulusLength: 2048,
+						publicExponent: new Uint8Array([1, 0, 1]),
+						hash: "SHA-256",
+					},
+					true,
+					["sign", "verify"],
+				);
+				const spki = tools.base64.fromArrayBuffer(await subtle.exportKey("spki", pair.publicKey));
+				publicKey = `-----BEGIN PUBLIC KEY-----\n${spki.match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----\n`;
+			});
+
+			// signed over the changed flags, so only the flags can make it invalid
+			async function resultWithFlags(flags) {
+				const authenticatorData = new Uint8Array(coerceToArrayBuffer(response.authenticatorData, "authenticatorData").slice(0));
+				authenticatorData[32] = flags;
+				const clientDataHash = await tools.hashDigest(coerceToArrayBuffer(response.clientDataJSON, "clientDataJSON"));
+				const signature = await tools.webcrypto.subtle.sign(
+					"RSASSA-PKCS1-v1_5",
+					pair.privateKey,
+					appendBuffer(authenticatorData.buffer, clientDataHash),
+				);
+
+				return serv.assertionResult(
+					{ ...h.lib.assertionResponse, response: { ...response, authenticatorData: authenticatorData.buffer, signature } },
+					{
+						challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+						origin: "https://localhost:8443",
+						factor: "either",
+						publicKey,
+						prevCounter: 362,
+						userHandle: null,
+					},
+				);
+			}
+
+			validBackupFlags.forEach(([desc, flags]) => {
+				it(`validates an assertion with ${desc}`, async function() {
+					const res = await resultWithFlags(flags);
+					assert.instanceOf(res, Fido2AssertionResult);
+					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], flags);
+				});
+			});
+
+			it("rejects an assertion with BS but not BE", function() {
+				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			});
+		});
+	});
+
+	describe("length of the authenticator data", function() {
+		const origin = "https://localhost:8443";
+		const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+		const concat = (...parts) => Uint8Array.from(parts.flatMap((part) => [...part]));
+		const text = (value) => concat([0x60 + value.length], new TextEncoder().encode(value));
+		const credProtect = concat([0xa1], text("credProtect"), [0x03]);
+		const both = concat([0xa2], text("credProtect"), [0x03], text("hmac-secret"), [0xf5]);
+		const hmacSecret = concat([0xa1], text("hmac-secret"), [0x58, 48], new Uint8Array(48).fill(0xa1));
+		const credId = new Uint8Array(32).fill(1);
+		const keys = {};
+
+		before(async function() {
+			const { subtle } = tools.webcrypto;
+			const usages = ["sign", "verify"];
+			const bytes = (value) => new Uint8Array(tools.base64.toArrayBuffer(value, true));
+
+			const ec = await subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, usages);
+			const { x, y } = await subtle.exportKey("jwk", ec.publicKey);
+			keys["P-256"] = {
+				cose: concat([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 32], bytes(x), [0x22, 0x58, 32], bytes(y)),
+			};
+
+			const rsa = await subtle.generateKey(
+				{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+				true,
+				usages,
+			);
+			const { n } = await subtle.exportKey("jwk", rsa.publicKey);
+			keys.RSA = {
+				cose: concat([0xa4, 0x01, 0x03, 0x03, 0x39, 0x01, 0x00, 0x20, 0x59, 0x01, 0x00], bytes(n), [0x21, 0x43, 1, 0, 1]),
+				privateKey: rsa.privateKey,
+				pem: await (await new PublicKey().fromCryptoKey(rsa.publicKey)).toPem(),
+			};
+		});
+
+		const clientData = (type) => new TextEncoder().encode(JSON.stringify({ type, challenge, origin })).buffer;
+		const authData = async (flags, ...rest) =>
+			concat(new Uint8Array(await tools.hashDigest("localhost")), [flags, 0, 0, 0, 1], ...rest);
+
+		async function register(keyType, flags, ...rest) {
+			const data = await authData(flags, new Uint8Array(16), [0, credId.length], credId, keys[keyType].cose, ...rest);
+			const res = await new Fido2Lib().attestationResult({
+				rawId: credId.buffer,
+				response: {
+					attestationObject: Uint8Array.from(tools.cbor.encode({ fmt: "none", attStmt: {}, authData: data })).buffer,
+					clientDataJSON: clientData("webauthn.create"),
+				},
+			}, { challenge, origin, factor: "either" });
+			return res.authnrData;
+		}
+
+		async function login(flags, ...rest) {
+			const authenticatorData = (await authData(flags, ...rest)).buffer;
+			const clientDataJSON = clientData("webauthn.get");
+			const res = await new Fido2Lib().assertionResult({
+				rawId: credId.buffer,
+				response: {
+					authenticatorData,
+					clientDataJSON,
+					signature: await tools.webcrypto.subtle.sign(
+						"RSASSA-PKCS1-v1_5",
+						keys.RSA.privateKey,
+						appendBuffer(authenticatorData, await tools.hashDigest(clientDataJSON)),
+					),
+				},
+			}, { challenge, origin, factor: "either", publicKey: keys.RSA.pem, prevCounter: 0, userHandle: null });
+			return res.authnrData;
+		}
+
+		const atEnd = "authnrDataArrayBuffer has unexpected bytes at the end, but the ED flag is not set";
+		const afterExtensions = "authnrDataArrayBuffer has unexpected bytes after the extensions";
+
+		["P-256", "RSA"].forEach((keyType) => {
+			it(`returns only the credential public key and the extensions of a registration (${keyType})`, async function() {
+				const without = await register(keyType, 0x41);
+				assert.isUndefined(without.get("webAuthnExtensions"));
+				const withOne = await register(keyType, 0xc1, credProtect);
+				assert.deepEqual(withOne.get("webAuthnExtensions"), [{ credProtect: 3 }]);
+				const withBoth = await register(keyType, 0xc1, both);
+				assert.deepEqual(withBoth.get("webAuthnExtensions"), [{ credProtect: 3, "hmac-secret": true }]);
+
+				for (const authnrData of [without, withOne, withBoth]) {
+					assert.instanceOf(authnrData.get("credentialPublicKeyCose"), ArrayBuffer);
+					assert.deepEqual(new Uint8Array(authnrData.get("credentialPublicKeyCose")), keys[keyType].cose);
+				}
+			});
+
+			it(`rejects a registration with unexpected data (${keyType})`, async function() {
+				await assert.isRejected(register(keyType, 0x41, credProtect), Error, atEnd);
+				await assert.isRejected(register(keyType, 0xc1), Error, "extensions missing");
+				await assert.isRejected(register(keyType, 0xc1, [0x80]), Error, "extensions are not a CBOR map");
+				await assert.isRejected(register(keyType, 0xc1, both.slice(0, -1)), Error, "CBOR data item is truncated");
+				await assert.isRejected(register(keyType, 0xc1, both, [0x00]), Error, afterExtensions);
+			});
+		});
+
+		it("returns the extensions of an assertion", async function() {
+			assert.isUndefined((await login(0x01)).get("webAuthnExtensions"));
+			const [extensions, ...others] = (await login(0x81, hmacSecret)).get("webAuthnExtensions");
+			assert.deepEqual([...extensions["hmac-secret"]], new Array(48).fill(0xa1));
+			assert.isEmpty(others);
+		});
+
+		it("rejects an assertion with unexpected data", async function() {
+			await assert.isRejected(login(0x01, hmacSecret), Error, atEnd);
+			await assert.isRejected(login(0x81), Error, "extensions missing");
+			await assert.isRejected(login(0x81, [0x00]), Error, "extensions are not a CBOR map");
+			await assert.isRejected(login(0x81, hmacSecret.slice(0, -1)), Error, "CBOR data item is truncated");
+			await assert.isRejected(login(0x81, hmacSecret, credProtect), Error, afterExtensions);
 		});
 	});
 
