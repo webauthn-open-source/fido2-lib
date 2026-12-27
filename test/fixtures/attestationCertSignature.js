@@ -3,6 +3,7 @@
 //   testRoot        signs the leaf in "packed"
 //   "packed forged" leaf names testRoot as issuer but is signed by a different key
 //   "* untrusted"   leaves are signed by "passkey-diff Untrusted Root CA", which is not testRoot
+//   "packed default root name" leaf names a default certificate of the library as issuer but is signed by a different key
 //   "apple untrusted" chain ends at "passkey-diff Untrusted Root CA" instead of the Apple WebAuthn Root CA
 //   sameNameRoot    a self-signed cert named "passkey-diff Untrusted Root CA" with an unrelated key,
 //                   so a CN lookup finds it while the leaf signatures do not verify against it
@@ -70,6 +71,18 @@ const cases = {
 			"authenticatorAttachment": "platform",
 		},
 		"trustAnchor": "-----BEGIN CERTIFICATE-----\nMIICAzCCAamgAwIBAgIQddOvg6EwYFO7dJxfLgY9BDAKBggqhkjOPQQDAjBRMQsw\nCQYDVQQGEwJDWjEeMBwGA1UECgwVcGFzc2tleS1kaWZmIHRlc3QgUEtJMSIwIAYD\nVQQDDBlwYXNza2V5LWRpZmYgVGVzdCBSb290IENBMB4XDTIwMDEwMTAwMDAwMFoX\nDTQ5MTIzMTAwMDAwMFowUTELMAkGA1UEBhMCQ1oxHjAcBgNVBAoMFXBhc3NrZXkt\nZGlmZiB0ZXN0IFBLSTEiMCAGA1UEAwwZcGFzc2tleS1kaWZmIFRlc3QgUm9vdCBD\nQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABBAZOr963QL1T/ZoP5c/CyZuCQ8/\njaB87fBCcvpFCEjfAFodSOhpRcaQnTnjtFUt42B0EPsnOPV9O8FmyzsBGHqjYzBh\nMB0GA1UdDgQWBBTu9fN26Yyw2gG4LHwf1iyefZiUpjAfBgNVHSMEGDAWgBTu9fN2\n6Yyw2gG4LHwf1iyefZiUpjAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIB\nhjAKBggqhkjOPQQDAgNIADBFAiEA+Jv+MkVe/IM6VeO6XuRNtD/HDmXSM4gh9aME\ni0TApNoCIGq09xo7iZmE9G+PtWKosXipMRNcuomY7QSSmtAOKAfl\n-----END CERTIFICATE-----\n",
+	},
+	"R-ATT-PACKED-X5C-DEFAULT-ROOT-NAME": {
+		"challenge": "gTYCATCkI-t08G731LgrkA",
+		"response": {
+			"id": "XeCcdLTTIrTVT6GLa14Jca4-xNo3lIXl1_kwHdAatTk",
+			"rawId": "XeCcdLTTIrTVT6GLa14Jca4-xNo3lIXl1_kwHdAatTk",
+			"type": "public-key",
+			"response": {
+				"clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiZ1RZQ0FUQ2tJLXQwOEc3MzFMZ3JrQSIsIm9yaWdpbiI6Imh0dHBzOi8vZXhhbXBsZS5jb20iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+				"attestationObject": "o2NmbXRmcGFja2VkZ2F0dFN0bXSjY2FsZyZjc2lnWEYwRAIgUcPez_JFvzK94SFDKCEPn9__TC51hTjB4d_GqJseoN4CIB1QuAdOm2L26_b1p_BsYTy2d5AO3h8NvRjD0h1BxINqY3g1Y4FZAZswggGXMIIBPaADAgECAgISZzAKBggqhkjOPQQDAjAuMSwwKgYDVQQDEyNZdWJpY28gVTJGIFJvb3QgQ0EgU2VyaWFsIDQ1NzIwMDYzMTAeFw0yNjAxMDEwMDAwMDBaFw00OTAxMDEwMDAwMDBaMGkxZzAJBgNVBAYTAlVTMBUGA1UECgwOZmlkbzItbGliIHRlc3QwIAYDVQQLDBlBdXRoZW50aWNhdG9yIEF0dGVzdGF0aW9uMCEGA1UEAwwaZmlkbzItbGliIHRlc3QgYXR0ZXN0YXRpb24wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATM8jdndSgX1osG1IDyk7uu7-WVzuQMufz56c6jsMsVzt6ZI8bkMMUT64Ze7lMTSKE-SIGoP42IHhciEfccRrPDoxAwDjAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIQDvysX84pm24pCd8uiEBnTpJ3FR6BtWAzp8rCxascJxpwIgercEUIE2KxmVYiVl7FK9hd_yzz05sP4F1r9_5O_I12hoYXV0aERhdGFYpKN5pvbur7mlXjeMEYA04nUeaC-rny0wqxPSElWGzhlHQQAAAACBfnPrpgMVDc9L2wa91pgcACBd4Jx0tNMitNVPoYtrXglxrj7E2jeUheXX-TAd0Bq1OaUBAgMmIAEhWCASAFP13DcmmMLTY06y-JEycIHJj3ytH5O_7nzpIf4kqiJYIKl0rjjjrvEbMhyI11HgROjTc3lShbaPR-QTzX-GCXEe",
+			},
+		},
 	},
 	"R-ATT-U2F-UNTRUSTED": {
 		"challenge": "9VlN8VBIPANjC2qxuhGe7g",
