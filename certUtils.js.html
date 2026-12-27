@@ -45,7 +45,7 @@
     
     <section>
         <article>
-            <pre class="prettyprint source linenums"><code>import { ab2str, arrayBufferEquals, coerceToArrayBuffer, coerceToBase64, isPem, pemToBase64, tools } from "./utils.js";
+            <pre class="prettyprint source linenums"><code>import { ab2str, abToHex, arrayBufferEquals, coerceToArrayBuffer, coerceToBase64, isPem, pemToBase64, tools } from "./utils.js";
 
 class Certificate {
 	constructor(cert) {
@@ -593,15 +593,18 @@ async function isIssuedBy(cert, issuer) {
  * Finds the shortest path from the first certificate to one issued by a trust anchor.
  *
  * @private
+ * @returns {Promise&lt;{path: Array, issuers: Array}>} the path and the trust anchors that issued its last certificate
  */
 async function findCertPath(certs, anchors) {
 	const paths = [[certs[0]]];
 	let unused = certs.slice(1);
 	for (const path of paths) {
 		const last = path[path.length - 1];
+		const issuers = [];
 		for (const anchor of anchors) {
-			if (await isIssuedBy(last, anchor)) return path;
+			if (await isIssuedBy(last, anchor)) issuers.push(anchor);
 		}
+		if (issuers.length > 0) return { path, issuers };
 
 		const remaining = [];
 		for (const cert of unused) {
@@ -617,12 +620,65 @@ async function findCertPath(certs, anchors) {
 const certMap = new Map();
 // common names aren't unique, so trust anchors are kept by their DER encoding
 const trustAnchorMap = new Map();
+// the subset of trustAnchorMap added through CertManager.addCert, accepted for every AAGUID
+const appAnchorMap = new Map();
+// AAGUID => trust anchors listed for it in metadata, in the format of trustAnchorMap
+const metadataAnchorMap = new Map();
+
+function storeCert(certBuf, ...anchorMaps) {
+	const cert = new Certificate(certBuf);
+	const der = coerceToBase64(cert._cert.toSchema().toBER(false), "certificate");
+	certMap.set(cert.getCommonName(), cert);
+	[trustAnchorMap, ...anchorMaps].forEach((map) => map.set(der, cert));
+}
+
+/**
+ * Adds the default certificates of the library. They only apply to AAGUIDs that aren't listed in metadata.
+ *
+ * @private
+ */
+function addDefaultCerts(certs) {
+	certs.forEach((cert) => storeCert(cert));
+}
+
+/**
+ * Adds the attestation root certificates of a metadata entry.
+ *
+ * @private
+ * @param {Array} certs Attestation root certificates of the entry
+ * @param {String} [aaguid] AAGUID of the entry as hex string, with or without dashes. UAF and U2F entries have none.
+ */
+function addMetadataCerts(certs, aaguid) {
+	if (typeof aaguid !== "string") {
+		certs.forEach((cert) => storeCert(cert));
+		return;
+	}
+
+	aaguid = normalizeAaguid(aaguid);
+	if (!metadataAnchorMap.has(aaguid)) metadataAnchorMap.set(aaguid, new Map());
+	certs.forEach((cert) => storeCert(cert, metadataAnchorMap.get(aaguid)));
+}
+
+/**
+ * Returns the trust anchors for an AAGUID that is listed in metadata: those listed for it
+ * and those added through {@link CertManager.addCert}.
+ *
+ * @private
+ * @param {ArrayBuffer} aaguid AAGUID from the authenticator data
+ * @returns {Array&lt;Certificate>|undefined} undefined if no metadata lists the AAGUID
+ */
+function getAnchorsForAaguid(aaguid) {
+	const metadataAnchors = metadataAnchorMap.get(normalizeAaguid(abToHex(aaguid)));
+	return metadataAnchors &amp;&amp; [...metadataAnchors.values(), ...appAnchorMap.values()];
+}
+
+function normalizeAaguid(aaguid) {
+	return aaguid.replace(/-/g, "").toLowerCase();
+}
+
 class CertManager {
 	static addCert(certBuf) {
-		const cert = new Certificate(certBuf);
-		const commonName = cert.getCommonName();
-		certMap.set(commonName, cert);
-		trustAnchorMap.set(coerceToBase64(cert._cert.toSchema().toBER(false), "certificate"), cert);
+		storeCert(certBuf, appAnchorMap);
 
 		return true;
 	}
@@ -643,6 +699,8 @@ class CertManager {
 	static removeAll() {
 		certMap.clear();
 		trustAnchorMap.clear();
+		appAnchorMap.clear();
+		metadataAnchorMap.clear();
 	}
 
 	static async verifyCertChain(certs, roots, crls, checkDate) {
@@ -689,20 +747,23 @@ class CertManager {
 		});
 
 		// certs are leaf first (x5c order), pkijs treats the last cert as the leaf
-		const path = await findCertPath(certs, roots);
-		const chain = new tools.pkijs.CertificateChainValidationEngine({
-			trustedCerts: roots,
-			certs: path.reverse(),
-			crls,
-			checkDate: checkDate || new Date(),
-		});
+		const { path, issuers } = await findCertPath(certs, roots);
+		path.reverse();
+		// pkijs also matches anchors by key identifier only, so it gets one matching anchor at a time
+		let res;
+		for (const issuer of issuers) {
+			const chain = new tools.pkijs.CertificateChainValidationEngine({
+				trustedCerts: [issuer],
+				certs: path,
+				crls,
+				checkDate: checkDate || new Date(),
+			});
 
-		const res = await chain.verify();
-		if (!res.result) {
-			throw new Error(res.resultMessage);
-		} else {
-			return res;
+			res = await chain.verify();
+			if (res.result) return res;
 		}
+
+		throw new Error(res.resultMessage);
 	}
 
 	/**
@@ -755,7 +816,7 @@ const helpers = {
 	resolveOid,
 };
 
-export { Certificate, CertManager, CRL, helpers };
+export { addDefaultCerts, addMetadataCerts, Certificate, CertManager, CRL, getAnchorsForAaguid, helpers };
 </code></pre>
         </article>
     </section>
@@ -770,7 +831,7 @@ export { Certificate, CertManager, CRL, helpers };
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Dec 25 2026 09:34:56 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 10:17:47 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
