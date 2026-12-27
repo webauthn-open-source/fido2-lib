@@ -422,7 +422,7 @@ describe("signature algorithms", function() {
 
 	describe("cryptoParams", function() {
 		const rejected = {
-			"Ed25519 none": "default",
+			"Ed25519 none": [-7, -257],
 			"ES384 none": "default",
 			"ES512 packed-self": "default",
 			"ES256 none": [-8, -35],
@@ -443,6 +443,39 @@ describe("signature algorithms", function() {
 		Object.entries(accepted).forEach(([name, cryptoParams]) => {
 			it(`accepts ${name} with cryptoParams ${JSON.stringify(cryptoParams)}`, async function() {
 				assert.instanceOf(await register(name, cryptoParams), Fido2AttestationResult);
+			});
+		});
+
+		describe("default", function() {
+			it("offers ES256, RS256 and EdDSA in this order", async function() {
+				const { pubKeyCredParams } = await new Fido2Lib().attestationOptions();
+				assert.deepEqual(pubKeyCredParams, [-7, -257, -8].map((alg) => ({ type: "public-key", alg })));
+			});
+
+			["Ed25519 none", "Ed25519 packed-self", "Ed25519 packed-basic:ES256-cert"].forEach((name) => {
+				it(`registers and logs in with ${name}`, async function() {
+					const reg = await register(name, "default");
+					assert.strictEqual(reg.authnrData.get("credentialPublicKeyJwk").crv, "Ed25519");
+					const pem = reg.authnrData.get("credentialPublicKeyPem");
+					assert.instanceOf(await login(name, pem), Fido2AssertionResult);
+					await assert.isRejected(
+						login(name, pem, tamper(algorithmResponses[name].assertion.signature)),
+						Error,
+						"signature validation failed",
+					);
+				});
+			});
+
+			it("accepts RS256 and rejects RS384 and RS512", async function() {
+				const [key] = await getRsaKeys();
+				assert.instanceOf(await register(await rsaResponse(key, -257), "default"), Fido2AttestationResult);
+				for (const alg of [-258, -259]) {
+					await assert.isRejected(
+						register(await rsaResponse(key, alg), "default"),
+						Error,
+						`credential public key algorithm ${alg} is not one of the allowed cryptoParams`,
+					);
+				}
 			});
 		});
 

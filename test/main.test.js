@@ -75,7 +75,11 @@ function restoreAttestationFormats() {
 }
 
 // raw authenticator data flag bits: UP 0x01, BE 0x08, BS 0x10
-const validBackupFlags = [["neither BE nor BS", 0x01], ["BE only", 0x09], ["BE and BS", 0x19]];
+const validBackupFlags = [
+	["neither BE nor BS", 0x01, ["UP"]],
+	["BE only", 0x09, ["UP", "BE", "RFU3"]],
+	["BE and BS", 0x19, ["UP", "BE", "RFU3", "BS", "RFU4"]],
+];
 const backupStateWithoutEligibility = "expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set";
 
 describe("Fido2Lib", function() {
@@ -249,7 +253,7 @@ describe("Fido2Lib", function() {
 				new Fido2Lib({
 					attestation: "foo",
 				});
-			}, TypeError, "expected attestation to be 'direct', 'indirect', or 'none', got: foo");
+			}, TypeError, "expected attestation to be 'direct', 'indirect', 'enterprise', or 'none', got: foo");
 		});
 
 		it("throws on bad attestation type", function() {
@@ -257,7 +261,7 @@ describe("Fido2Lib", function() {
 				new Fido2Lib({
 					attestation: -1,
 				});
-			}, TypeError, "expected attestation to be 'direct', 'indirect', or 'none', got: -1");
+			}, TypeError, "expected attestation to be 'direct', 'indirect', 'enterprise', or 'none', got: -1");
 		});
 
 		it("can config authenticatorAttachment to platform", function() {
@@ -352,7 +356,7 @@ describe("Fido2Lib", function() {
 
 		it("can config cryptoParams value", function() {
 			const fs = new Fido2Lib();
-			assert.deepEqual(fs.config.cryptoParams, [-7, -257]);
+			assert.deepEqual(fs.config.cryptoParams, [-7, -257, -8]);
 		});
 
 		it("throws on bad cryptoParams", function() {
@@ -503,6 +507,222 @@ describe("Fido2Lib", function() {
 				appendBuffer(opts.rawChallenge, extraData),
 			);
 			assert.isTrue(arrayBufferEquals(challenge, calculatedChallenge), "extraData hashes match");
+		});
+	});
+
+	describe("result of credential.toJSON()", function() {
+		const origin = "https://localhost:8443";
+		const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+		// differs between base64url and base64, and needs two padding characters
+		const credId = Uint8Array.from({ length: 31 }, (_, i) => [0xfb, 0xef, 0xff][i % 3]);
+		const id = tools.base64.fromArrayBuffer(credId.buffer, true);
+		const base64Id = tools.base64.fromArrayBuffer(credId.buffer);
+		const otherId = tools.base64.fromArrayBuffer(new Uint8Array(31).buffer, true);
+		const malformedIds = ["", "=", "==", "A", "AAAAA", "AA=", "AAA==", "AAAA=", "AA===", "A+_A", "AA AA", "AAAA\n", "AA=A", "\u00e4AAA",
+			// decode to the same bytes as id
+			id.slice(0, -1) + "x", base64Id.replace("w==", "x=="),
+		];
+		const malformed = (field) => `expected '${field}' field of request to be a non-empty base64url or base64 String`;
+		const notAnId = "expected 'id' or 'rawId' field of request to be ArrayBuffer";
+		let registrationJson, loginJson, publicKey;
+
+		// nothing in the input may be changed, writing to it throws
+		function parseFrozen(json) {
+			return JSON.parse(json, (_key, value) => Object.freeze(value));
+		}
+
+		const register = (credential) => new Fido2Lib().attestationResult(
+			credential,
+			{ challenge, origin, factor: "first" },
+		);
+		const login = (credential, allowedId = id) => new Fido2Lib().assertionResult(
+			credential,
+			{
+				challenge, origin, factor: "first", publicKey, prevCounter: 0, userHandle: "dXNlcg",
+				allowCredentials: [{ type: "public-key", id: allowedId }],
+			},
+		);
+		const ceremonies = {
+			registration: [() => registrationJson, register, "id and credId were not the same"],
+			login: [() => loginJson, login, "Credential ID does not match any value in allowCredentials"],
+		};
+
+		// comparable content of a result, without the request
+		function contentOf(result) {
+			return JSON.stringify([result.authnrData, result.clientData, result.audit], (_key, value) => {
+				if (value instanceof ArrayBuffer) return tools.base64.fromArrayBuffer(value);
+				return value instanceof Map || value instanceof Set ? [...value] : value;
+			});
+		}
+
+		before(async function() {
+			const { subtle } = tools.webcrypto;
+			const base64url = (bytes) => tools.base64.fromArrayBuffer(Uint8Array.from(bytes).buffer, true);
+			const clientData = (type) => new TextEncoder().encode(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
+			const rpIdHash = new Uint8Array(await tools.hashDigest("localhost"));
+			const pair = await subtle.generateKey(
+				{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+				true,
+				["sign", "verify"],
+			);
+			const { n } = await subtle.exportKey("jwk", pair.publicKey);
+			const cose = [
+				0xa4, 0x01, 0x03, 0x03, 0x39, 0x01, 0x00,
+				0x20, 0x59, 0x01, 0x00, ...new Uint8Array(coerceToArrayBuffer(n, "n")), 0x21, 0x43, 1, 0, 1,
+			];
+			const authData = Uint8Array.from([...rpIdHash, 0x45, 0, 0, 0, 0, ...new Uint8Array(16), 0, credId.length, ...credId, ...cose]);
+			const common = { id, rawId: id, authenticatorAttachment: "platform", type: "public-key" };
+			registrationJson = JSON.stringify({
+				...common,
+				clientExtensionResults: { credProps: { rk: true } },
+				response: {
+					clientDataJSON: base64url(clientData("webauthn.create")),
+					authenticatorData: base64url(authData),
+					transports: ["hybrid", "internal"],
+					publicKey: base64url(new Uint8Array(await subtle.exportKey("spki", pair.publicKey))),
+					publicKeyAlgorithm: -257,
+					attestationObject: base64url(tools.cbor.encode({ fmt: "none", attStmt: {}, authData })),
+				},
+			});
+
+			const loginAuthData = Uint8Array.from([...rpIdHash, 0x05, 0, 0, 0, 1]);
+			const loginClientData = clientData("webauthn.get");
+			const signature = await subtle.sign(
+				"RSASSA-PKCS1-v1_5",
+				pair.privateKey,
+				appendBuffer(loginAuthData.buffer, await tools.hashDigest(loginClientData.buffer)),
+			);
+			loginJson = JSON.stringify({
+				...common,
+				clientExtensionResults: {},
+				response: {
+					clientDataJSON: base64url(loginClientData),
+					authenticatorData: base64url(loginAuthData),
+					signature: base64url(new Uint8Array(signature)),
+					userHandle: "dXNlcg",
+				},
+			});
+
+			publicKey = (await register({ ...JSON.parse(registrationJson), rawId: credId.buffer })).authnrData.get("credentialPublicKeyPem");
+		});
+
+		it("registers and logs in", async function() {
+			const registration = await register(parseFrozen(registrationJson));
+			assert.instanceOf(registration, Fido2AttestationResult);
+			assert.deepEqual(registration.authnrData.get("transports"), ["hybrid", "internal"]);
+			assert.isTrue(arrayBufferEquals(registration.authnrData.get("credId"), credId.buffer));
+			const assertion = await login(parseFrozen(loginJson));
+			assert.instanceOf(assertion, Fido2AssertionResult);
+			assert.isTrue(arrayBufferEquals(assertion.clientData.get("rawId"), credId.buffer));
+			assert.strictEqual(assertion.authnrData.get("counter"), 1);
+		});
+
+		it("rejects a login with a signature over other data", function() {
+			const credential = JSON.parse(loginJson);
+			// same length and flags, but another counter
+			const authenticatorData = new Uint8Array(coerceToArrayBuffer(credential.response.authenticatorData, "authenticatorData"));
+			authenticatorData[36]++;
+			credential.response.authenticatorData = tools.base64.fromArrayBuffer(authenticatorData.buffer, true);
+			return assert.isRejected(login(credential), Error, "signature validation failed");
+		});
+
+		Object.entries(ceremonies).forEach(([name, [getJson, run, mismatch]]) => {
+			const runWith = (fields) => run(parseFrozen(JSON.stringify({ ...JSON.parse(getJson()), ...fields })));
+
+			it(`accepts base64url and base64 ids (${name})`, async function() {
+				for (const value of [id, id + "==", base64Id, base64Id.replace("==", "")]) {
+					for (const ids of [{ rawId: value }, { id: value, rawId: undefined }, { id: value, rawId: null }]) {
+						const result = await runWith(ids);
+						assert.isTrue(arrayBufferEquals(result.clientData.get("rawId"), credId.buffer));
+					}
+				}
+			});
+
+			it(`rejects malformed ids (${name})`, async function() {
+				for (const value of malformedIds) {
+					await assert.isRejected(runWith({ rawId: value }), TypeError, malformed("rawId"));
+					await assert.isRejected(runWith({ rawId: undefined, id: value }), TypeError, malformed("id"));
+				}
+				for (const value of [0, 1, true, false, {}, [1]]) {
+					await assert.isRejected(runWith({ rawId: value }), TypeError, notAnId);
+					await assert.isRejected(runWith({ rawId: undefined, id: value }), TypeError, notAnId);
+				}
+				await assert.isRejected(runWith({ rawId: undefined, id: undefined }), TypeError, notAnId);
+			});
+
+			it(`rejects the id of another credential and prefers rawId (${name})`, async function() {
+				await assert.isRejected(runWith({ rawId: otherId }), Error, mismatch);
+				await assert.isRejected(runWith({ rawId: undefined, id: otherId }), Error, mismatch);
+				await runWith({ id: otherId });
+			});
+
+			it(`accepts an ArrayBuffer rawId next to any id (${name})`, async function() {
+				for (const value of [undefined, id, otherId, ...malformedIds]) {
+					const result = await run({ ...parseFrozen(getJson()), rawId: credId.buffer, id: value });
+					assert.strictEqual(result.request.rawId, credId.buffer);
+				}
+			});
+
+			it(`accepts an ArrayBuffer id (${name})`, async function() {
+				for (const rawId of [undefined, null, "", id, id + "="]) {
+					const result = await run({ ...parseFrozen(getJson()), rawId, id: credId.buffer });
+					assert.isTrue(arrayBufferEquals(result.clientData.get("rawId"), credId.buffer));
+				}
+			});
+
+			it(`ignores the values of unused fields (${name})`, async function() {
+				const expected = contentOf(await run(parseFrozen(getJson())));
+				const { response } = JSON.parse(getJson());
+				const unused = name === "registration" ? ["authenticatorData", "publicKey", "publicKeyAlgorithm"] : ["publicKey", "transports"];
+				for (const bogus of [undefined, null, "", "bogus!", otherId, -7, {}, [1], { appid: true }]) {
+					const result = await runWith({
+						authenticatorAttachment: bogus,
+						clientExtensionResults: bogus,
+						response: { ...response, ...Object.fromEntries(unused.map((field) => [field, bogus])) },
+					});
+					assert.strictEqual(contentOf(result), expected);
+				}
+			});
+		});
+
+		it("rejects a login if the id is not allowed", function() {
+			return assert.isRejected(login(parseFrozen(loginJson), otherId), Error, ceremonies.login[2]);
+		});
+
+		describe("transports", function() {
+			async function transportsOf(topLevel, inResponse) {
+				const credential = JSON.parse(registrationJson);
+				credential.transports = topLevel;
+				credential.response.transports = inResponse;
+				return (await register(parseFrozen(JSON.stringify(credential)))).authnrData.get("transports");
+			}
+
+			it("are taken from the top level, else from the response", async function() {
+				assert.deepEqual(await transportsOf(["usb"], ["nfc"]), ["usb"]);
+				assert.deepEqual(await transportsOf([], ["nfc"]), []);
+				assert.deepEqual(await transportsOf(undefined, ["nfc"]), ["nfc"]);
+				assert.deepEqual(await transportsOf(null, ["nfc"]), ["nfc"]);
+				assert.deepEqual(await transportsOf(undefined, []), []);
+				assert.deepEqual(await transportsOf(["usb"], "ignored"), ["usb"]);
+			});
+
+			it("may be missing", async function() {
+				assert.isUndefined(await transportsOf(undefined, undefined));
+				assert.isUndefined(await transportsOf(undefined, null));
+				assert.isNull(await transportsOf(null, undefined));
+			});
+
+			it("are validated in both places", async function() {
+				for (const [value, message] of [
+					["usb", "expected transports to be 'null' or 'array<string>'"],
+					["", "expected transports to be 'null' or 'array<string>'"],
+					[{}, "expected transports to be 'null' or 'array<string>'"],
+					[["usb", 1], "expected transports[1] to be 'string'"],
+				]) {
+					await assert.isRejected(transportsOf(value, ["usb"]), Error, message);
+					await assert.isRejected(transportsOf(undefined, value), Error, message);
+				}
+			});
 		});
 	});
 
@@ -991,7 +1211,7 @@ describe("Fido2Lib", function() {
 
 		describe("backup flags", function() {
 			// 'none' attestation is unsigned, so the flags can be changed in place
-			function resultWithFlags(flags) {
+			function resultWithFlags(flags, expected) {
 				const src = h.lib.makeCredentialAttestationNoneResponse;
 				const attestationObject = new Uint8Array(coerceToArrayBuffer(src.response.attestationObject, "attestationObject").slice(0));
 				const { authData } = tools.cbor.decode(attestationObject);
@@ -1004,20 +1224,28 @@ describe("Fido2Lib", function() {
 						challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
 						origin: "https://localhost:8443",
 						factor: "either",
+						...expected,
 					},
 				);
 			}
 
-			validBackupFlags.forEach(([desc, flags]) => {
+			validBackupFlags.forEach(([desc, flags, names]) => {
 				it(`validates a credential request with ${desc}`, async function() {
 					const res = await resultWithFlags(flags);
 					assert.instanceOf(res, Fido2AttestationResult);
 					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], 0x40 | flags);
+					assert.deepEqual(res.authnrData.get("flags"), new Set([...names, "AT"]));
 				});
 			});
 
 			it("rejects a credential request with BS but not BE", function() {
 				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			});
+
+			[[true, 0x09], [false, 0x01]].forEach(([backupEligible, flags]) => {
+				it(`doesn't support backupEligible ${backupEligible}`, function() {
+					return assert.isRejected(resultWithFlags(flags, { backupEligible }), Error, "wrong number of expectations: should have 3 but got 4");
+				});
 			});
 		});
 
@@ -1077,6 +1305,251 @@ describe("Fido2Lib", function() {
 				appendBuffer(opts.rawChallenge, extraData),
 			);
 			assert.isTrue(arrayBufferEquals(challenge, calculatedChallenge), "extraData hashes match");
+		});
+	});
+
+	describe("residentKey option", function() {
+		const selection = async (opts) => (await new Fido2Lib(opts).attestationOptions()).authenticatorSelection;
+
+		Object.entries({ required: true, preferred: false, discouraged: false }).forEach(([residentKey, requireResidentKey]) => {
+			it(`sets residentKey and requireResidentKey for ${residentKey}`, async function() {
+				const expected = { residentKey, requireResidentKey };
+				assert.deepEqual(await selection({ authenticatorResidentKey: residentKey }), expected);
+				assert.deepEqual(await selection({
+					authenticatorResidentKey: residentKey,
+					authenticatorRequireResidentKey: requireResidentKey,
+				}), expected);
+			});
+
+			it(`throws if authenticatorRequireResidentKey contradicts ${residentKey}`, function() {
+				assert.throws(() => new Fido2Lib({
+					authenticatorResidentKey: residentKey,
+					authenticatorRequireResidentKey: !requireResidentKey,
+				}), TypeError, `expected authenticatorRequireResidentKey to be ${requireResidentKey} if authenticatorResidentKey is '${residentKey}'`);
+			});
+		});
+
+		it("doesn't set residentKey for authenticatorRequireResidentKey alone", async function() {
+			for (const requireResidentKey of [true, false]) {
+				assert.deepEqual(await selection({ authenticatorRequireResidentKey: requireResidentKey }), { requireResidentKey });
+			}
+			assert.isUndefined(await selection());
+		});
+
+		["foo", "", null, true].forEach((authenticatorResidentKey) => {
+			it(`throws on ${JSON.stringify(authenticatorResidentKey)}`, function() {
+				assert.throws(
+					() => new Fido2Lib({ authenticatorResidentKey }),
+					TypeError,
+					"expected authenticatorResidentKey to be 'required', 'preferred', or 'discouraged', got: " + authenticatorResidentKey,
+				);
+			});
+		});
+	});
+
+	describe("enterprise attestation option", function() {
+		it("is passed on and accepts a credential", async function() {
+			const serv = new Fido2Lib({ attestation: "enterprise" });
+			assert.strictEqual((await serv.attestationOptions()).attestation, "enterprise");
+			const res = await serv.attestationResult(h.lib.makeCredentialAttestationNoneResponse, {
+				challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+				origin: "https://localhost:8443",
+				factor: "either",
+			});
+			assert.instanceOf(res, Fido2AttestationResult);
+		});
+	});
+
+	describe("hints and attestationFormats options", function() {
+		it("are only set where they apply", async function() {
+			const serv = new Fido2Lib({ hints: ["hybrid", "future-hint"], attestationFormats: ["packed", "tpm"] });
+			const creation = await serv.attestationOptions();
+			assert.deepEqual(creation.hints, ["hybrid", "future-hint"]);
+			assert.deepEqual(creation.attestationFormats, ["packed", "tpm"]);
+			const request = await serv.assertionOptions();
+			assert.deepEqual(request.hints, ["hybrid", "future-hint"]);
+			assert.notProperty(request, "attestationFormats");
+		});
+
+		it("are omitted when not given", async function() {
+			const serv = new Fido2Lib();
+			for (const opts of [await serv.attestationOptions(), await serv.assertionOptions()]) {
+				assert.notProperty(opts, "hints");
+				assert.notProperty(opts, "attestationFormats");
+			}
+		});
+
+		it("pass on empty arrays", async function() {
+			const serv = new Fido2Lib({ hints: [], attestationFormats: [] });
+			const opts = await serv.attestationOptions();
+			assert.deepEqual(opts.hints, []);
+			assert.deepEqual(opts.attestationFormats, []);
+			assert.deepEqual((await serv.assertionOptions()).hints, []);
+		});
+
+		it("are copied", async function() {
+			const hints = ["hybrid"];
+			const attestationFormats = ["packed"];
+			const serv = new Fido2Lib({ hints, attestationFormats });
+			hints.push("changed");
+			attestationFormats.push("changed");
+			const first = await serv.attestationOptions();
+			first.hints.push("changed");
+			first.attestationFormats.push("changed");
+			(await serv.assertionOptions()).hints.push("changed");
+			const second = await serv.attestationOptions();
+			assert.deepEqual(second.hints, ["hybrid"]);
+			assert.deepEqual(second.attestationFormats, ["packed"]);
+			assert.deepEqual((await serv.assertionOptions()).hints, ["hybrid"]);
+		});
+
+		["hints", "attestationFormats"].forEach((name) => {
+			it(`throws on bad ${name}`, function() {
+				for (const val of [null, "packed", {}, [1], ["packed", null], new Array(1)]) {
+					assert.throws(() => new Fido2Lib({ [name]: val }), TypeError, `expected ${name} to be an array of strings`);
+				}
+			});
+		});
+	});
+
+	describe("user option", function() {
+		const serv = new Fido2Lib();
+		const createUser = async (user) => (await serv.attestationOptions({ user })).user;
+		const name = "alex@example.com";
+
+		it("returns the user with an ArrayBuffer id", async function() {
+			const user = await createUser({ id: "dGVzdA", name, displayName: "Alex Müller", extra: 1 });
+			assert.deepEqual(Object.keys(user), ["id", "name", "displayName"]);
+			assert.isTrue(arrayBufferEquals(user.id, new Uint8Array([0x74, 0x65, 0x73, 0x74]).buffer));
+			assert.strictEqual(user.name, name);
+			assert.strictEqual(user.displayName, "Alex Müller");
+		});
+
+		it("defaults displayName to an empty string", async function() {
+			assert.strictEqual((await createUser({ id: "dGVzdA", name })).displayName, "");
+		});
+
+		it("stays empty when not given", async function() {
+			assert.deepEqual((await serv.attestationOptions()).user, {});
+			assert.deepEqual(await createUser(undefined), {});
+		});
+
+		it("accepts base64url and base64 ids of every length", async function() {
+			for (let length = 1; length <= 64; length++) {
+				// 0xfb and 0xff produce the characters that differ between the alphabets
+				const bytes = new Uint8Array(length).map((_, i) => i % 2 ? 0xff : 0xfb);
+				const base64 = btoa(String.fromCharCode(...bytes));
+				const base64url = base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+				for (const id of [base64, base64url, bytes, bytes.buffer]) {
+					assert.isTrue(arrayBufferEquals((await createUser({ id, name })).id, bytes.buffer), `${id}`);
+				}
+			}
+		});
+
+		it("rejects strings that aren't base64url or base64", async function() {
+			for (const id of ["alex@example.com", "a b=", "A", "AAAAA", "QQ=", "QQ===", "AAA==", "AAAA=", "=", "Q=Q=", "dGVzdA\n", "Müll", "-_+/", "A".repeat(5e6) + "!"]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be a valid base64url string");
+			}
+		});
+
+		it("rejects strings that decode to the same id as another string", async function() {
+			for (const id of ["user01", "user02", "QR", "QR==", "AAB", "AAB="]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be a valid base64url string");
+			}
+		});
+
+		it("accepts exactly the endings an encoder produces", async function() {
+			const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+			for (const [start, padding] of [["/", "=="], ["AAA+/", "=="], ["A/", "="], ["+/+/A+", "="]]) {
+				for (const char of chars) {
+					const base64 = start + char;
+					const canonical = btoa(atob(base64 + padding)) === base64 + padding;
+					const base64url = base64.replace(/\+/g, "-").replace(/\//g, "_");
+					for (const id of [base64, base64 + padding, base64url, base64url + padding]) {
+						const accepted = await createUser({ id, name }).then(() => true, () => false);
+						assert.strictEqual(accepted, canonical, id);
+					}
+				}
+			}
+		});
+
+		it("rejects ids that aren't 1 to 64 bytes", async function() {
+			for (const id of ["", new ArrayBuffer(0)]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be 1 to 64 bytes, got: 0");
+			}
+			for (const id of ["A".repeat(87), new Uint8Array(65)]) {
+				await assert.isRejected(createUser({ id, name }), TypeError, "expected user.id to be 1 to 64 bytes, got: 65");
+			}
+			await assert.isRejected(createUser({ id: "A".repeat(5e6), name }), TypeError, "expected user.id to be 1 to 64 bytes, got: 3750000");
+		});
+
+		Object.entries({
+			"null": [null, "expected user to be an object"],
+			"a string": ["alex", "expected user to be an object"],
+			"a missing id": [{ name }, "could not coerce 'user.id' to ArrayBuffer"],
+			"a numeric id": [{ id: 1, name }, "could not coerce 'user.id' to ArrayBuffer"],
+			"a missing name": [{ id: "dGVzdA" }, "expected user.name to be string, got: undefined"],
+			"a null displayName": [{ id: "dGVzdA", name, displayName: null }, "expected user.displayName to be string, got: object"],
+		}).forEach(([desc, [user, message]]) => {
+			it(`rejects ${desc}`, function() {
+				return assert.isRejected(createUser(user), TypeError, message);
+			});
+		});
+	});
+
+	describe("allowCredentials option", function() {
+		const serv = new Fido2Lib();
+		const type = "public-key";
+
+		it("returns allowCredentials with ArrayBuffer ids", async function() {
+			const id = new Uint8Array([1, 2, 3]).buffer;
+			const { allowCredentials } = await serv.assertionOptions({
+				allowCredentials: [{ type, id: "dGVzdA", transports: ["hybrid", "internal"], extra: 1 }, { type, id }],
+			});
+			assert.strictEqual(allowCredentials.length, 2);
+			assert.deepEqual(Object.keys(allowCredentials[0]), ["type", "id", "transports"]);
+			assert.isTrue(arrayBufferEquals(allowCredentials[0].id, new Uint8Array([0x74, 0x65, 0x73, 0x74]).buffer));
+			assert.deepEqual(allowCredentials[0].transports, ["hybrid", "internal"]);
+			assert.deepEqual(Object.keys(allowCredentials[1]), ["type", "id"]);
+			assert.isTrue(arrayBufferEquals(allowCredentials[1].id, id));
+		});
+
+		it("omits undefined and null, but passes on an empty array", async function() {
+			assert.notProperty(await serv.assertionOptions(), "allowCredentials");
+			assert.notProperty(await serv.assertionOptions({ allowCredentials: undefined }), "allowCredentials");
+			assert.notProperty(await serv.assertionOptions({ allowCredentials: null }), "allowCredentials");
+			assert.deepEqual((await serv.assertionOptions({ allowCredentials: [] })).allowCredentials, []);
+		});
+
+		it("can be used to validate the assertion", async function() {
+			const validate = async (id) => {
+				const { allowCredentials } = await serv.assertionOptions({ allowCredentials: [{ type, id }] });
+				return serv.assertionResult(h.lib.assertionResponse, {
+					challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+					origin: "https://localhost:8443",
+					factor: "either",
+					publicKey: h.lib.assnPublicKey,
+					prevCounter: 362,
+					userHandle: null,
+					allowCredentials,
+				});
+			};
+			assert.instanceOf(await validate(h.lib.assertionResponse.rawId), Fido2AssertionResult);
+			await assert.isRejected(validate("dGVzdA"), Error, "Credential ID does not match any value in allowCredentials");
+		});
+
+		Object.entries({
+			"a non-array": [{}, "expected NAME to be an array"],
+			"a null entry": [[null], "expected type of NAME[0] to be 'public-key'"],
+			"a wrong type": [[{ type, id: "dGVzdA" }, { type: "password", id: "dGVzdA" }], "expected type of NAME[1] to be 'public-key'"],
+			"non-string transports": [[{ type, id: "dGVzdA", transports: [1] }], "expected transports of NAME[0] to be an array of strings"],
+			"a missing id": [[{ type }], "could not coerce 'NAME[0].id' to ArrayBuffer"],
+			"an empty id": [[{ type, id: "" }], "expected id of NAME[0] to be non-empty"],
+		}).forEach(([desc, [credentials, message]]) => {
+			it(`rejects ${desc} like excludeCredentials`, async function() {
+				await assert.isRejected(serv.assertionOptions({ allowCredentials: credentials }), TypeError, message.replace("NAME", "allowCredentials"));
+				await assert.isRejected(serv.attestationOptions({ excludeCredentials: credentials }), TypeError, message.replace("NAME", "excludeCredentials"));
+			});
 		});
 	});
 
@@ -1501,7 +1974,7 @@ describe("Fido2Lib", function() {
 			});
 
 			// signed over the changed flags, so only the flags can make it invalid
-			async function resultWithFlags(flags) {
+			async function resultWithFlags(flags, expected) {
 				const authenticatorData = new Uint8Array(coerceToArrayBuffer(response.authenticatorData, "authenticatorData").slice(0));
 				authenticatorData[32] = flags;
 				const clientDataHash = await tools.hashDigest(coerceToArrayBuffer(response.clientDataJSON, "clientDataJSON"));
@@ -1520,20 +1993,196 @@ describe("Fido2Lib", function() {
 						publicKey,
 						prevCounter: 362,
 						userHandle: null,
+						...expected,
 					},
 				);
 			}
 
-			validBackupFlags.forEach(([desc, flags]) => {
+			validBackupFlags.forEach(([desc, flags, names]) => {
 				it(`validates an assertion with ${desc}`, async function() {
 					const res = await resultWithFlags(flags);
 					assert.instanceOf(res, Fido2AssertionResult);
 					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], flags);
+					assert.deepEqual(res.authnrData.get("flags"), new Set(names));
+				});
+
+				it(`compares backupEligible with ${desc}`, async function() {
+					const eligible = names.includes("BE");
+					assert.instanceOf(await resultWithFlags(flags, { backupEligible: eligible }), Fido2AssertionResult);
+					assert.instanceOf(await resultWithFlags(flags, { backupEligible: undefined }), Fido2AssertionResult);
+					await assert.isRejected(
+						resultWithFlags(flags, { backupEligible: !eligible }),
+						Error,
+						eligible
+							? "expected Backup Eligibility (BE) flag not to be set, as it wasn't during registration"
+							: "expected Backup Eligibility (BE) flag to be set, as it was during registration",
+					);
 				});
 			});
 
-			it("rejects an assertion with BS but not BE", function() {
-				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			[undefined, true, false].forEach((backupEligible) => {
+				it(`rejects an assertion with BS but not BE when backupEligible is ${backupEligible}`, function() {
+					return assert.isRejected(resultWithFlags(0x11, { backupEligible }), Error, backupStateWithoutEligibility);
+				});
+			});
+
+			it("throws if backupEligible is not a boolean", function() {
+				return assert.isRejected(resultWithFlags(0x09, { backupEligible: 1 }), TypeError, "expected 'backupEligible' should be Boolean, got number");
+			});
+		});
+	});
+
+	describe("mediation 'conditional'", function() {
+		const upRequired = "expected flag was not set: UP";
+		const upRequiredWithUv = "expected User Presence (UP) flag to be set if User Verification (UV) is set";
+		const upOrUvRequired = "expected User Presence (UP) or User Verification (UV) flag to be set and neither was";
+		const invalidMediation = "mediation should be 'silent', 'optional', 'conditional' or 'required'";
+		const conditional = (extra) => ({ factor: "either", mediation: "conditional", ...extra });
+		let serv;
+		beforeEach(function() {
+			serv = new Fido2Lib();
+		});
+
+		const registrationExpectations = (extra) => ({
+			challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+			origin: "https://localhost:8443",
+			...extra,
+		});
+
+		// 'none' attestation is unsigned, so the flags can be changed in place
+		function registration(flags) {
+			const src = h.lib.makeCredentialAttestationNoneResponse;
+			const attestationObject = new Uint8Array(coerceToArrayBuffer(src.response.attestationObject, "attestationObject").slice(0));
+			const { authData } = tools.cbor.decode(attestationObject);
+			// authData is the last item of the attestation object
+			attestationObject[attestationObject.length - authData.length + 32] = flags;
+			return { ...src, response: { ...src.response, attestationObject: attestationObject.buffer } };
+		}
+
+		const register = (flags, extra) => serv.attestationResult(registration(flags), registrationExpectations(extra));
+
+		// the flags are checked before the signature
+		function authenticate(flags, expectations) {
+			const { response } = h.lib.assertionResponse;
+			const authenticatorData = new Uint8Array(coerceToArrayBuffer(response.authenticatorData, "authenticatorData").slice(0));
+			authenticatorData[32] = flags;
+			return serv.assertionResult(
+				{ ...h.lib.assertionResponse, response: { ...response, authenticatorData: authenticatorData.buffer } },
+				Object.assign(expectations, {
+					challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+					publicKey: h.lib.assnPublicKey,
+					prevCounter: 362,
+					userHandle: null,
+				}),
+			);
+		}
+
+		[undefined, "silent", "optional", "required", "conditional"].forEach((mediation) => {
+			it(`checks UP and UV of a registration with mediation '${mediation}'`, async function() {
+				for (const factor of ["first", "second", "either"]) {
+					for (const userVerification of factor === "first" ? [undefined, "required"] : [undefined, "required", "preferred", "discouraged"]) {
+						for (const flags of [0x00, 0x01, 0x04, 0x05]) {
+							const upMissing = mediation !== "conditional" && !(flags & 0x01);
+							const uvMissing = (factor === "first" || userVerification === "required") && !(flags & 0x04);
+							const outcome = await register(0x40 | flags, { factor, userVerification, mediation }).then(() => "accepted", (err) => err.message);
+							const message = `${factor}, ${userVerification}, flags ${flags}: ${outcome}`;
+
+							if (upMissing || uvMissing) {
+								assert.isTrue(/\((UP|UV)\)|not set: (UP|UV)$/.test(outcome), message);
+							} else {
+								assert.strictEqual(outcome, "accepted", message);
+							}
+						}
+					}
+				}
+			});
+		});
+
+		it("names UV as the missing flag", async function() {
+			await assert.isRejected(register(0x40, conditional({ factor: "first" })), Error, "expected flag was not set: UV");
+			await assert.isRejected(register(0x41, conditional({ userVerification: "required" })), Error, "expected flag was not set: UV");
+		});
+
+		it("still checks AT, BE and BS", async function() {
+			assert.instanceOf(await register(0x48, conditional()), Fido2AttestationResult);
+			assert.instanceOf(await register(0x58, conditional()), Fido2AttestationResult);
+			await assert.isRejected(register(0x50, conditional()), Error, backupStateWithoutEligibility);
+			await assert.isRejected(register(0x54, conditional({ factor: "first" })), Error, backupStateWithoutEligibility);
+			await assert.isRejected(register(0x00, conditional()), Error);
+		});
+
+		it("throws on any other mediation and leaves the expectations unchanged", async function() {
+			for (const mediation of [null, "", "Conditional", "immediate", true, 0, ["conditional"]]) {
+				const expectations = registrationExpectations({ factor: "either", mediation });
+				await assert.isRejected(serv.attestationResult(registration(0x41), expectations), TypeError, invalidMediation);
+				assert.deepEqual(expectations, registrationExpectations({ factor: "either", mediation }));
+			}
+		});
+
+		it("still requires a valid factor that fits userVerification", async function() {
+			await assert.isRejected(register(0x45, { mediation: "conditional" }), TypeError, "expectedFactor should be 'first', 'second' or 'either'");
+			await assert.isRejected(
+				register(0x45, conditional({ factor: "first", userVerification: "preferred" })),
+				TypeError,
+				"factor 'first' requires userVerification 'required', use factor 'either' to accept responses without user verification",
+			);
+		});
+
+		it("ignores an inherited mediation", async function() {
+			const inherited = Object.assign(Object.create({ mediation: "conditional" }), registrationExpectations({ factor: "second" }));
+			await assert.isRejected(serv.attestationResult(registration(0x40), inherited), Error, upRequired);
+
+			Object.prototype.mediation = "conditional";
+			try {
+				await assert.isRejected(register(0x40, { factor: "second" }), Error, upRequired);
+				await assert.isRejected(register(0x44, { factor: "either" }), Error, upRequiredWithUv);
+			} finally {
+				delete Object.prototype.mediation;
+			}
+		});
+
+		it("ignores a mediation or flags sent by the client", async function() {
+			const extra = { mediation: "conditional", flags: ["UV-UP-optional"] };
+			const res = registration(0x44);
+			await assert.isRejected(
+				serv.attestationResult({ ...res, ...extra, response: { ...res.response, ...extra } }, registrationExpectations({ factor: "first" })),
+				Error,
+				upRequired,
+			);
+		});
+
+		it("removes mediation from the expectations like factor and userVerification", async function() {
+			const expectations = registrationExpectations(conditional({ userVerification: "required" }));
+			await serv.attestationResult(registration(0x44), expectations);
+			assert.deepEqual(Object.keys(expectations).sort(), ["challenge", "cryptoParams", "flags", "origin"]);
+
+			// so it has to be set again for the next registration
+			expectations.factor = "second";
+			await assert.isRejected(serv.attestationResult(registration(0x40), expectations), Error, upRequired);
+		});
+
+		[
+			["with mediation in the expectations", () => registrationExpectations({ mediation: "conditional" })],
+			["with expectations reused from a registration", async () => {
+				const expectations = registrationExpectations(conditional({ userVerification: "required" }));
+				await serv.attestationResult(registration(0x44), expectations);
+				delete expectations.cryptoParams; // not a valid expectation for assertions
+				return expectations;
+			}],
+		].forEach(([desc, getExpectations]) => {
+			it(`requires UP for an assertion ${desc}`, async function() {
+				for (const [flags, expected, message] of [
+					[0x00, { factor: "either" }, upOrUvRequired],
+					[0x04, { factor: "either" }, upRequiredWithUv],
+					[0x04, { factor: "either", userVerification: "required" }, upRequiredWithUv],
+					[0x00, { factor: "second" }, upRequired],
+					[0x04, { factor: "first" }, upRequired],
+				]) {
+					await assert.isRejected(authenticate(flags, Object.assign(await getExpectations(), expected)), Error, message);
+				}
+
+				const res = await authenticate(0x01, Object.assign(await getExpectations(), { factor: "either" }));
+				assert.instanceOf(res, Fido2AssertionResult);
 			});
 		});
 	});
@@ -1648,6 +2297,142 @@ describe("Fido2Lib", function() {
 			await assert.isRejected(login(0x81, hmacSecret.slice(0, -1)), Error, "CBOR data item is truncated");
 			await assert.isRejected(login(0x81, hmacSecret, credProtect), Error, afterExtensions);
 		});
+	});
+
+	describe("cross-origin iframes", function() {
+		const origin = "https://localhost:8443";
+		const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+		const partner = "https://partner.example.org";
+		const other = "https://other.example.org";
+		const { response, rawId } = h.lib.assertionResponse;
+		let privateKey, publicKey;
+
+		before(async function() {
+			const pair = await tools.webcrypto.subtle.generateKey(
+				{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+				true,
+				["sign", "verify"],
+			);
+			privateKey = pair.privateKey;
+			publicKey = await (await new PublicKey().fromCryptoKey(pair.publicKey)).toPem();
+		});
+
+		// takes the members as text, so that they can be duplicated
+		const clientData = (type, members) => new TextEncoder().encode(
+			`{"type":"${type}","challenge":"${challenge}","origin":"${origin}"${members && ","}${members}}`,
+		).buffer;
+
+		const ceremonies = {
+			// 'none' attestation is unsigned
+			registration(members, expectations) {
+				const src = h.lib.makeCredentialAttestationNoneResponse;
+				return new Fido2Lib().attestationResult(
+					{ ...src, response: { ...src.response, clientDataJSON: clientData("webauthn.create", members) } },
+					{ challenge, origin, factor: "either", ...expectations },
+				);
+			},
+			// signed over the client data, so only its content can make it invalid
+			async login(members, expectations) {
+				const clientDataJSON = clientData("webauthn.get", members);
+				const authenticatorData = coerceToArrayBuffer(response.authenticatorData, "authenticatorData");
+				const signature = await tools.webcrypto.subtle.sign(
+					"RSASSA-PKCS1-v1_5",
+					privateKey,
+					appendBuffer(authenticatorData, await tools.hashDigest(clientDataJSON)),
+				);
+				return new Fido2Lib().assertionResult(
+					{ rawId, response: { authenticatorData, clientDataJSON, signature } },
+					{ challenge, origin, factor: "either", publicKey, prevCounter: 0, userHandle: null, ...expectations },
+				);
+			},
+		};
+
+		const notExpected = "clientData is from a cross-origin iframe, which was not expected";
+		const mismatch = "clientData topOrigin did not match expected topOrigin";
+		const withTop = (topOrigin, crossOrigin = true) => JSON.stringify({ crossOrigin, topOrigin }).slice(1, -1);
+
+		for (const [name, run] of Object.entries(ceremonies)) {
+			async function accepts(members, expectations, clientDataFields, warns = false) {
+				const res = await run(members, expectations);
+				assert.isTrue(res.audit.complete);
+				for (const field of ["crossOrigin", "topOrigin"]) {
+					assert.strictEqual(res.clientData.has(field), field in clientDataFields);
+					assert.strictEqual(res.clientData.get(field), clientDataFields[field]);
+					assert.strictEqual(res.audit.journal.has(field), field in clientDataFields);
+				}
+				assert.strictEqual(res.audit.warning.has("cross-origin"), warns);
+			}
+
+			it(`accepts a same-origin ${name} with any expectation and without a warning`, async function() {
+				for (const expectations of [{}, { crossOrigin: false }, { crossOrigin: true }, { topOrigin: partner }]) {
+					await accepts("", expectations, {});
+					await accepts('"crossOrigin":false', expectations, { crossOrigin: false });
+					await accepts('"crossOrigin":null,"topOrigin":null', expectations, {});
+				}
+			});
+
+			[
+				["crossOrigin", '"crossOrigin":true', { crossOrigin: true }],
+				["crossOrigin and topOrigin", withTop(partner), { crossOrigin: true, topOrigin: partner }],
+				["topOrigin but crossOrigin false", withTop(partner, false), { crossOrigin: false, topOrigin: partner }],
+				["topOrigin only", `"topOrigin":"${partner}"`, { topOrigin: partner }],
+				["an empty topOrigin", '"topOrigin":""', { topOrigin: "" }],
+				["an unparsable topOrigin", withTop("not an origin"), { crossOrigin: true, topOrigin: "not an origin" }],
+			].forEach(([desc, members, fields]) => {
+				it(`handles a cross-origin ${name} with ${desc}`, async function() {
+					await accepts(members, {}, fields, true);
+					await accepts(members, { crossOrigin: true }, fields);
+					await assert.isRejected(run(members, { crossOrigin: false }), Error, notExpected);
+
+					for (const expectations of [{ topOrigin: partner }, { topOrigin: [other, partner] }, { crossOrigin: true, topOrigin: partner }]) {
+						if (fields.topOrigin === undefined || fields.topOrigin === partner) {
+							await accepts(members, expectations, fields);
+						} else {
+							await assert.isRejected(run(members, expectations), Error, mismatch);
+						}
+					}
+				});
+			});
+
+			it(`rejects a ${name} with a topOrigin that is not exactly an expected one`, async function() {
+				for (const topOrigin of [other, `${partner}/`, `${partner}:443`, "https://PARTNER.example.org", "http://partner.example.org", `${partner}.evil.com`, "https://example.org", origin]) {
+					for (const crossOrigin of [true, false, undefined]) {
+						await assert.isRejected(run(withTop(topOrigin, crossOrigin), { topOrigin: [partner] }), Error, mismatch);
+					}
+				}
+			});
+
+			it(`rejects a ${name} with fields of the wrong type`, async function() {
+				for (const expectations of [{}, { crossOrigin: false }, { crossOrigin: true }, { topOrigin: partner }]) {
+					for (const value of ['"true"', "0", "1", "[]", "{}"]) {
+						await assert.isRejected(run(`"crossOrigin":${value}`, expectations), Error, "clientData crossOrigin should be boolean");
+					}
+					for (const value of ["false", "0", `["${partner}"]`, "{}"]) {
+						await assert.isRejected(run(`"topOrigin":${value}`, expectations), Error, "clientData topOrigin should be string");
+					}
+				}
+			});
+
+			it(`checks the same value of a duplicate key in a ${name} that it returns`, async function() {
+				await assert.isRejected(run('"crossOrigin":false,"crossOrigin":true', { crossOrigin: false }), Error, notExpected);
+				const members = (first, last) => `"topOrigin":"${first}","topOrigin":"${last}"`;
+				await assert.isRejected(run(members(partner, other), { topOrigin: partner }), Error, mismatch);
+				await accepts(members(other, partner), { topOrigin: partner }, { topOrigin: partner });
+			});
+
+			it(`ignores a __proto__ key in a ${name}`, async function() {
+				const proto = `"__proto__":{"crossOrigin":false,"topOrigin":"${partner}"}`;
+				await accepts(proto, {}, {});
+				await assert.isRejected(run(`"crossOrigin":true,${proto}`, { crossOrigin: false }), Error, notExpected);
+				await assert.isRejected(run(`${withTop(other)},${proto}`, { topOrigin: partner }), Error, mismatch);
+			});
+
+			it(`rejects invalid expectations for a ${name}`, async function() {
+				await assert.isRejected(run("", { crossOrigin: null }), TypeError, "expected 'crossOrigin' should be boolean");
+				await assert.isRejected(run("", { topOrigin: null }), TypeError, "expected 'topOrigin' should be a non-empty string");
+				await assert.isRejected(run("", { crossOrigin: false, topOrigin: partner }), TypeError, "conflicts with 'crossOrigin' being false");
+			});
+		}
 	});
 
 	describe("addAttestationFormat", function() {

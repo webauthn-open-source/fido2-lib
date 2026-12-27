@@ -158,6 +158,12 @@ describe("attestation validation", function() {
 					assert.isTrue(ret);
 				});
 
+				it("returns true if flags contains BE and BS", async function() {
+					attResp.expectations.set("flags", new Set(["UP", "BE", "BS", "AT"]));
+					const ret = await attResp.validateExpectations();
+					assert.isTrue(ret);
+				});
+
 				it("throws if Set contains non-string", function() {
 					attResp.expectations.set("flags", new Set([3, "UP", "AT"]));
 					return assert.isRejected(attResp.validateExpectations(), Error, "expected flag unknown: 3");
@@ -340,6 +346,22 @@ describe("attestation validation", function() {
 					}, TypeError, "expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId object and id undefined");
 				});
 
+				it("accepts a string id or rawId", function() {
+					for (const ids of [{ rawId: "-_-_" }, { rawId: "+/+/", id: 1 }, { id: "AA==" }, { rawId: null, id: "AAA" }]) {
+						attResp.request = { response: attResp.request.response, ...ids };
+						assert.isTrue(attResp.validateCreateRequest());
+					}
+				});
+
+				it("throws if the string id is malformed", function() {
+					for (const [ids, field] of [[{ rawId: "", id: "AAAA" }, "rawId"], [{ rawId: "AAAA!" }, "rawId"], [{ id: "A" }, "id"]]) {
+						attResp.request = { response: attResp.request.response, ...ids };
+						assert.throws(() => {
+							attResp.validateCreateRequest();
+						}, TypeError, "expected '" + field + "' field of request to be a non-empty base64url or base64 String");
+					}
+				});
+
 				it("accepts a missing type and 'public-key'", function() {
 					assert.notProperty(attResp.request, "type");
 					assert.isTrue(attResp.validateCreateRequest());
@@ -517,6 +539,43 @@ describe("attestation validation", function() {
 				});
 
 				it("calls checkOrigin");
+			});
+
+			describe("validateCrossOrigin", function() {
+				it("adds only the fields in clientData to the journal", async function() {
+					assert.isTrue(await attResp.validateCrossOrigin());
+					assert.strictEqual(attResp.audit.journal.size, 0);
+
+					attResp.clientData.set("topOrigin", "https://webauthn.bin.coffee");
+					assert.isTrue(await attResp.validateCrossOrigin());
+					assert.deepEqual([...attResp.audit.journal], ["topOrigin"]);
+					assert.isTrue(attResp.audit.warning.has("cross-origin"));
+				});
+
+				it("adds nothing to the journal when it throws", async function() {
+					attResp.expectations.set("crossOrigin", false);
+					attResp.clientData.set("crossOrigin", true);
+					await assert.isRejected(attResp.validateCrossOrigin(), Error, "clientData is from a cross-origin iframe, which was not expected");
+					assert.strictEqual(attResp.audit.journal.size, 0);
+				});
+
+				it("validates its expectations", async function() {
+					const topOrigin = ["https://webauthn.bin.coffee"];
+					const validate = (expectations) => {
+						attResp.optionalExpectations = new Set(["crossOrigin", "topOrigin"]);
+						for (const field of attResp.optionalExpectations) attResp.expectations.delete(field);
+						for (const [field, value] of Object.entries(expectations)) attResp.expectations.set(field, value);
+						return attResp.validateExpectations();
+					};
+
+					assert.isTrue(await validate({ crossOrigin: false }));
+					assert.isTrue(await validate({ crossOrigin: true, topOrigin }));
+					await assert.isRejected(validate({ crossOrigin: "true" }), Error, "expected crossOrigin should be of type boolean, got: string");
+					await assert.isRejected(validate({ topOrigin: topOrigin[0] }), Error, "expected topOrigin to be a non-empty array");
+					await assert.isRejected(validate({ topOrigin: [] }), Error, "expected topOrigin to be a non-empty array");
+					await assert.isRejected(validate({ topOrigin: ["http://webauthn.bin.coffee"] }), Error, "origin should be https");
+					await assert.isRejected(validate({ crossOrigin: false, topOrigin }), Error, "expected topOrigin conflicts with crossOrigin being false");
+				});
 			});
 
 			describe("checkOrigin", function() { });
@@ -871,6 +930,21 @@ describe("attestation validation", function() {
 					return assert.isRejected(attResp.validateFlags(), Error, "expected User Presence (UP) or User Verification (UV) flag to be set and neither was");
 				});
 
+				it("returns true if UV-UP-optional and UV is set, with or without UP", async function() {
+					attResp.expectations.set("flags", ["UV-UP-optional"]);
+					for (const flags of [["UV"], ["UV", "UP"]]) {
+						attResp.authnrData.set("flags", new Set(flags));
+						assert.isTrue(await attResp.validateFlags());
+					}
+					assert.isTrue(attResp.audit.journal.has("flags"));
+				});
+
+				it("throws if UV-UP-optional and UV is not set", function() {
+					attResp.expectations.set("flags", ["UV-UP-optional"]);
+					attResp.authnrData.set("flags", new Set(["UP"]));
+					return assert.isRejected(attResp.validateFlags(), Error, "expected flag was not set: UV");
+				});
+
 				it("throws if BS is set but BE is not set", async function() {
 					attResp.expectations.set("flags", ["UP-or-UV"]);
 					const authData = new Uint8Array(37);
@@ -878,6 +952,19 @@ describe("attestation validation", function() {
 					attResp.authnrData.set("flags", (await parseAuthenticatorData(authData.buffer)).get("flags"));
 					await assert.isRejected(attResp.validateFlags(), Error, "expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set");
 					assert.isFalse(attResp.audit.journal.has("flags"));
+				});
+
+				[["BE", 0x09, 0x01], ["BS", 0x19, 0x09]].forEach(([flag, set, notSet]) => {
+					it(`checks an expected ${flag} flag`, async function() {
+						const authData = new Uint8Array(37);
+						attResp.expectations.set("flags", ["UP", flag]);
+						authData[32] = set;
+						attResp.authnrData.set("flags", (await parseAuthenticatorData(authData.buffer)).get("flags"));
+						assert.isTrue(await attResp.validateFlags());
+						authData[32] = notSet;
+						attResp.authnrData.set("flags", (await parseAuthenticatorData(authData.buffer)).get("flags"));
+						await assert.isRejected(attResp.validateFlags(), Error, `expected flag was not set: ${flag}`);
+					});
 				});
 
 				it("throws if any of the RFU flags are set");
@@ -1121,6 +1208,22 @@ describe("assertion validation", function() {
 			assert.throws(() => {
 				assnResp.validateAssertionResponse();
 			}, TypeError, "expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId object and id undefined");
+		});
+
+		it("accepts a string id or rawId", function() {
+			for (const ids of [{ rawId: "-_-_" }, { rawId: "+/+/", id: 1 }, { id: "AA==" }, { rawId: null, id: "AAA" }]) {
+				assnResp.request = { response: assnResp.request.response, ...ids };
+				assert.isTrue(assnResp.validateAssertionResponse());
+			}
+		});
+
+		it("throws if the string id is malformed", function() {
+			for (const [ids, field] of [[{ rawId: "", id: "AAAA" }, "rawId"], [{ rawId: "AAAA!" }, "rawId"], [{ id: "A" }, "id"]]) {
+				assnResp.request = { response: assnResp.request.response, ...ids };
+				assert.throws(() => {
+					assnResp.validateAssertionResponse();
+				}, TypeError, "expected '" + field + "' field of request to be a non-empty base64url or base64 String");
+			}
 		});
 
 		it("accepts a missing type and 'public-key'", function() {

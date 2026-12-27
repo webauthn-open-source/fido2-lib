@@ -38,6 +38,31 @@ describe("parseClientData", function() {
 		// TODO: validate rawClientDataJson
 	});
 
+	it("returns crossOrigin and topOrigin only if the client sent them", function() {
+		const parse = (clientData) => parseClientResponse({
+			rawId: h.lib.assertionResponse.rawId,
+			response: { clientDataJSON: new TextEncoder().encode(JSON.stringify(clientData)).buffer },
+		});
+		const sent = parse({ crossOrigin: false, topOrigin: "https://webauthn.bin.coffee" });
+		assert.isFalse(sent.get("crossOrigin"));
+		assert.strictEqual(sent.get("topOrigin"), "https://webauthn.bin.coffee");
+
+		for (const ret of [parse({}), parse({ crossOrigin: null, topOrigin: null })]) {
+			assert.isFalse(ret.has("crossOrigin"));
+			assert.isFalse(ret.has("topOrigin"));
+		}
+	});
+
+	it("uses the id if there is no rawId", function() {
+		const { rawId, response } = h.lib.assertionResponse;
+		const withString = Object.freeze({ id: "AQID", response });
+		assert.deepEqual([...new Uint8Array(parseClientResponse(withString).get("rawId"))], [1, 2, 3]);
+
+		const withArrayBuffer = { id: rawId, response };
+		assert.strictEqual(parseClientResponse(withArrayBuffer).get("rawId"), rawId);
+		assert.strictEqual(withArrayBuffer.rawId, rawId);
+	});
+
 	it("throws error when args are wrong format");
 	it("throws when buffer doesn't contain JSON");
 	it("throws on malformatted JSON");

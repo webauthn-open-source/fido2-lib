@@ -408,6 +408,63 @@ describe("parseExpectations", function() {
 		});
 	});
 
+	[true, false].forEach((backupEligible) => {
+		it(`adds backupEligible ${backupEligible} to map`, function() {
+			assert.strictEqual(parseExpectations({ backupEligible }).get("backupEligible"), backupEligible);
+		});
+	});
+
+	it("doesn't add backupEligible to map when undefined", function() {
+		assert.isFalse(parseExpectations({ backupEligible: undefined }).has("backupEligible"));
+	});
+
+	[null, 0, 1, "", "true", {}].forEach((backupEligible) => {
+		it(`throws on backupEligible ${JSON.stringify(backupEligible)}`, function() {
+			assert.throws(() => parseExpectations({ backupEligible }), TypeError, `expected 'backupEligible' should be Boolean, got ${typeof backupEligible}`);
+		});
+	});
+
+	it("adds crossOrigin and topOrigin to map when they exist", function() {
+		assert.isFalse(parseExpectations({ crossOrigin: false }).get("crossOrigin"));
+		assert.strictEqual(parseExpectations({ crossOrigin: undefined, topOrigin: undefined }).size, 0);
+
+		const topOrigin = "https://webauthn.bin.coffee";
+		const ret = parseExpectations({ crossOrigin: true, topOrigin });
+		assert.isTrue(ret.get("crossOrigin"));
+		assert.deepEqual(ret.get("topOrigin"), [topOrigin]);
+
+		const several = [topOrigin, "android:apk-key-hash:abc"];
+		assert.deepEqual(parseExpectations({ topOrigin: several }).get("topOrigin"), several);
+	});
+
+	[null, "false", 0].forEach((crossOrigin) => {
+		it(`throws on crossOrigin ${JSON.stringify(crossOrigin)}`, function() {
+			assert.throws(() => parseExpectations({ crossOrigin }), TypeError, "expected 'crossOrigin' should be boolean, got " + typeof crossOrigin);
+		});
+	});
+
+	[null, "", [], [""], [null], ["https://webauthn.bin.coffee", 5], 5, {}].forEach((topOrigin) => {
+		it(`throws on topOrigin ${JSON.stringify(topOrigin)}`, function() {
+			assert.throws(() => parseExpectations({ topOrigin }), TypeError, "expected 'topOrigin' should be a non-empty string or a non-empty array of those");
+		});
+	});
+
+	it("throws if topOrigin is not a valid origin", function() {
+		const good = "https://webauthn.bin.coffee";
+		assert.throws(() => parseExpectations({ topOrigin: "asdf" }), TypeError, "Invalid URL");
+		assert.throws(() => parseExpectations({ topOrigin: `${good}/` }), Error, "origin was malformatted");
+		assert.throws(() => parseExpectations({ topOrigin: [good, "https://WebAuthn.bin.coffee"] }), Error, "origin was malformatted");
+		assert.throws(() => parseExpectations({ topOrigin: "http://webauthn.bin.coffee" }), Error, "origin should be https");
+	});
+
+	it("throws if topOrigin is combined with crossOrigin false", function() {
+		assert.throws(
+			() => parseExpectations({ crossOrigin: false, topOrigin: "https://webauthn.bin.coffee" }),
+			TypeError,
+			"expected 'topOrigin' conflicts with 'crossOrigin' being false",
+		);
+	});
+
 	it("adds allowCredentials to map when it exists", function() {
 		const exp = {
 			origin: "https://webauthn.bin.coffee",

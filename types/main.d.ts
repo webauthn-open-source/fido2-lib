@@ -48,13 +48,17 @@ declare module "fido2-lib" {
     challengeSize?: number;
     authenticatorAttachment?: Attachment;
     authenticatorRequireResidentKey?: boolean;
+    authenticatorResidentKey?: ResidentKey;
     authenticatorUserVerification?: UserVerification;
     attestation?: Attestation;
     cryptoParams?: Array<number>;
+    hints?: Hint[];
+    attestationFormats?: string[];
   }
 
   interface AuthenticatorSelectionCriteria {
     authenticatorAttachment?: Attachment;
+    residentKey?: ResidentKey;
     requireResidentKey?: boolean;
     userVerification?: UserVerification;
   }
@@ -63,11 +67,13 @@ declare module "fido2-lib" {
     extensionOptions?: any;
     extraData?: string;
     excludeCredentials?: CredentialDescriptorInput[];
+    user?: UserInput;
   }
 
   interface AssertionOptions {
     extensionOptions?: any;
     extraData?: string;
+    allowCredentials?: CredentialDescriptorInput[];
   }
 
   interface PublicKeyCredentialCreationOptions {
@@ -77,6 +83,8 @@ declare module "fido2-lib" {
     pubKeyCredParams: Array<{ type: "public-key"; alg: number }>;
     timeout?: number;
     attestation?: Attestation;
+    attestationFormats?: string[];
+    hints?: Hint[];
     authenticatorSelection?: AuthenticatorSelectionCriteria;
     rawChallenge?: ArrayBuffer;
     excludeCredentials?: PublicKeyCredentialDescriptor[];
@@ -84,20 +92,39 @@ declare module "fido2-lib" {
   }
 
   type BinaryInput = string | ArrayBuffer;
-  type Attestation = "direct" | "indirect" | "none";
+  type Attestation = "direct" | "indirect" | "enterprise" | "none";
   type Attachment = "platform" | "cross-platform";
   type UserVerification = "required" | "preferred" | "discouraged";
+  type ResidentKey = "required" | "preferred" | "discouraged";
+  // other strings are allowed, but the known values are still suggested by editors
+  type Hint = "security-key" | "client-device" | "hybrid" | (string & {});
   type Factor = "first" | "second" | "either";
+  type Mediation = "silent" | "optional" | "conditional" | "required";
 
   /** `name` is used in error messages and must not be empty. */
   function coerceToBase64Url(thing: BinaryInput | Uint8Array | number[], name: string): string;
 
   interface AttestationResult {
     id?: BinaryInput;
-    rawId?: ArrayBuffer;
+    rawId?: BinaryInput;
     type?: string;
     transports?: string[];
-    response: { clientDataJSON: BinaryInput; attestationObject: BinaryInput };
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    authenticatorAttachment?: string | null;
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    clientExtensionResults?: any;
+    response: {
+      clientDataJSON: BinaryInput;
+      attestationObject: BinaryInput;
+      /** Used if the top-level `transports` is not given */
+      transports?: string[];
+      /** Accepted as part of `credential.toJSON()`, but not used */
+      authenticatorData?: BinaryInput;
+      /** Accepted as part of `credential.toJSON()`, but not used */
+      publicKey?: BinaryInput | null;
+      /** Accepted as part of `credential.toJSON()`, but not used */
+      publicKeyAlgorithm?: number;
+    };
   }
 
   type ExpectedOrigin =
@@ -108,6 +135,9 @@ declare module "fido2-lib" {
     challenge: string;
     factor: Factor;
     userVerification?: UserVerification;
+    mediation?: Mediation;
+    crossOrigin?: boolean;
+    topOrigin?: string | string[];
   }
 
   type ExpectedAttestationResult = ExpectedAttestationResultFields & ExpectedOrigin;
@@ -136,6 +166,7 @@ declare module "fido2-lib" {
     attestation?: Attestation;
     userVerification?: UserVerification;
     rawChallenge?: ArrayBuffer;
+    hints?: Hint[];
     extensions?: any;
     allowCredentials?: PublicKeyCredentialDescriptor[];
   }
@@ -146,6 +177,12 @@ declare module "fido2-lib" {
     transports?: string[];
   }
 
+  interface UserInput {
+    id: BinaryInput | Uint8Array;
+    name: string;
+    displayName?: string;
+  }
+
   interface CredentialDescriptorInput {
     type: "public-key";
     id: BinaryInput;
@@ -154,8 +191,12 @@ declare module "fido2-lib" {
 
   interface AssertionResult {
     id?: BinaryInput;
-    rawId?: ArrayBuffer;
+    rawId?: BinaryInput;
     type?: string;
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    authenticatorAttachment?: string | null;
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    clientExtensionResults?: any;
     response: {
       clientDataJSON: BinaryInput;
       authenticatorData: BinaryInput;
@@ -172,6 +213,15 @@ declare module "fido2-lib" {
     prevCounter: number;
     userHandle: string | null;
     allowCredentials?: CredentialDescriptorInput[];
+    /**
+     * Whether the credential was backup eligible during registration: store
+     * `regResult.authnrData.get("flags").has("BE")` and pass it here. Validation
+     * fails if the assertion has a different value; if omitted, it isn't compared.
+     * `authnrData.get("flags").has("BS")` tells whether the credential is currently backed up.
+     */
+    backupEligible?: boolean;
+    crossOrigin?: boolean;
+    topOrigin?: string | string[];
   }
 
   type ExpectedAssertionResult = ExpectedAssertionResultFields & ExpectedOrigin;
