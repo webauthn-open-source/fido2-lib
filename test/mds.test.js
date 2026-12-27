@@ -3,7 +3,7 @@ import * as chai from "chai";
 import * as chaiAsPromised from "chai-as-promised";
 
 // Helpers
-import { coerceToBase64Url, jsObjectToB64, str2ab, tools } from "../lib/main.js";
+import { Certificate, CertManager, coerceToArrayBuffer, coerceToBase64Url, Fido2Lib, jsObjectToB64, str2ab, tools } from "../lib/main.js";
 
 import * as h from "./helpers/fido2-helpers.js";
 
@@ -11,6 +11,8 @@ import * as h from "./helpers/fido2-helpers.js";
 import { MdsCollection, MdsEntry } from "../lib/main.js";
 import { mdsV3jwt } from "./fixtures/mdsV3.jwt.js";
 import { mdsV3ForgedJwkJwt, mdsV3ForgedLeafJwt } from "./fixtures/mdsV3.forged.jwt.js";
+import { cases } from "./fixtures/attestationCertSignature.js";
+import { signerRoot, toc as rs256Toc } from "./fixtures/jwsCertificateHash.js";
 
 const mdsV3CheckDate = new Date("2022-01-01T00:00:00Z");
 chai.use(chaiAsPromised.default);
@@ -243,6 +245,85 @@ describe("MdsCollection", function() {
 		it("ignores jwk header and verifies with x5c", function() {
 			return assert.isRejected(mc.addToc(mdsV3ForgedJwkJwt, undefined, undefined, mdsV3CheckDate), Error, "could not parse and validate MDS TOC");
 		});
+	});
+
+	describe("TOC with a signing certificate signed with another hash", function() {
+		const [header, payload, signature] = rs256Toc.split(".");
+		const { x5c } = tools.decodeProtectedHeader(rs256Toc);
+		const withAlg = (alg) => coerceToBase64Url(str2ab(JSON.stringify({ alg, x5c })), "header") + "." + payload;
+		const checkDate = new Date("2025-06-01T00:00:00Z");
+		let mc;
+
+		beforeEach(function() {
+			CertManager.removeAll();
+			mc = new MdsCollection("test");
+		});
+
+		afterEach(function() {
+			CertManager.removeAll();
+		});
+
+		it("loads all entries, with and without userVerificationDetails", async function() {
+			const toc = await mc.addToc(rs256Toc, signerRoot, undefined, checkDate);
+			assert.strictEqual(toc.entries.length, 2);
+			toc.entries.forEach((entry) => mc.addEntry(jsObjectToB64(entry)));
+			await mc.validate();
+
+			const [without, withDetails] = toc.entries.map(({ aaguid }) => mc.findEntry(aaguid));
+			assert.strictEqual(without.description, "Without user verification details");
+			assert.notProperty(without, "userVerificationDetails");
+			assert.deepEqual(without.attachmentHint, ["external"]);
+			assert.deepEqual(withDetails.userVerificationDetails, [[{ userVerification: "presence" }]]);
+		});
+
+		it("provides the root for the attestation of a listed model", async function() {
+			const toc = await mc.addToc(rs256Toc, signerRoot, undefined, checkDate);
+			toc.entries.forEach((entry) => mc.addEntry(jsObjectToB64(entry)));
+			await mc.validate();
+
+			const { challenge, response } = cases["R-ATT-PACKED-X5C"];
+			const { audit } = await new Fido2Lib({ attestation: "direct" }).attestationResult(
+				{ ...response, rawId: coerceToArrayBuffer(response.rawId, "rawId") },
+				{ challenge, origin: "https://example.com", factor: "either" },
+			);
+			assert.isFalse(audit.warning.has("attesation-not-validated"));
+		});
+
+		for (const alg of [undefined, "none", "HS256", "RS384", "PS256", "ES256", "EdDSA"]) {
+			it(`throws if the header is changed to alg ${alg}`, async function() {
+				await assert.isRejected(mc.addToc(withAlg(alg) + "." + signature, signerRoot, undefined, checkDate), Error, "could not parse and validate MDS TOC");
+			});
+		}
+
+		it("throws if alg is none and there is no signature", async function() {
+			await assert.isRejected(mc.addToc(withAlg("none") + ".", signerRoot, undefined, checkDate), Error, "could not parse and validate MDS TOC");
+		});
+
+		for (const format of ["spki", "pem"]) {
+			it(`throws on HS256 with the public key as secret (${format})`, async function() {
+				const spki = await tools.webcrypto.subtle.exportKey("spki", await new Certificate(x5c[0]).getPublicKey());
+				const pem = `-----BEGIN PUBLIC KEY-----\n${tools.base64.fromArrayBuffer(spki).match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----\n`;
+				const secret = await tools.webcrypto.subtle.importKey("raw", format === "pem" ? str2ab(pem) : spki, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+				const mac = await tools.webcrypto.subtle.sign("HMAC", secret, str2ab(withAlg("HS256")));
+				await assert.isRejected(mc.addToc(withAlg("HS256") + "." + coerceToBase64Url(mac, "mac"), signerRoot, undefined, checkDate), Error, "could not parse and validate MDS TOC");
+			});
+		}
+
+		it("throws on a changed payload", async function() {
+			const changed = coerceToBase64Url(str2ab(JSON.stringify({ no: 2, entries: [] })), "payload");
+			await assert.isRejected(mc.addToc([header, changed, signature].join("."), signerRoot, undefined, checkDate), Error, "could not parse and validate MDS TOC: signature verification failed");
+		});
+
+		it("throws if the certificate chains to another root", async function() {
+			await assert.isRejected(mc.addToc(rs256Toc, undefined, undefined, checkDate), Error, "No valid certificate paths found");
+		});
+
+		for (const userVerificationDetails of [null, false, {}, "none", [null]]) {
+			it(`throws if userVerificationDetails is ${JSON.stringify(userVerificationDetails)}`, function() {
+				const { metadataStatement } = JSON.parse(new TextDecoder().decode(coerceToArrayBuffer(payload, "payload"))).entries[1];
+				assert.throws(() => new MdsEntry({ ...metadataStatement, userVerificationDetails }, {}), Error, "expected userVerification");
+			});
+		}
 	});
 
 	describe("getToc", function() {

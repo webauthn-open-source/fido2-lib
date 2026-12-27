@@ -7,6 +7,7 @@ import * as h from "./helpers/fido2-helpers.js";
 import { Stub } from "./helpers/stub.js";
 import { packedSelfAttestationResponse } from "./fixtures/packedSelfAttestationData.js";
 import { tpmEccAttestation } from "./fixtures/tpmEccAttestation.js";
+import { safetyNet } from "./fixtures/jwsCertificateHash.js";
 
 
 // Test subject
@@ -767,6 +768,19 @@ describe("Fido2Lib", function() {
 				);
 				return res;
 			});
+		});
+
+		it("validates 'android-safetynet' attestation if the certificate is signed with another hash than the response", async function() {
+			const res = await new Fido2Lib().attestationResult({
+				rawId: coerceToArrayBuffer(safetyNet.rawId, "rawId"),
+				response: safetyNet,
+			}, {
+				challenge: safetyNet.challenge,
+				origin: "https://example.com",
+				factor: "either",
+			});
+			assert.isTrue(res.authnrData.get("payload").ctsProfileMatch);
+			assert.isTrue(res.audit.complete);
 		});
 
 		describe("forged 'android-safetynet' attestation", function() {
