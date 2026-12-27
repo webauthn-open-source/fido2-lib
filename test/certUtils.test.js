@@ -545,6 +545,26 @@ describe("cert utils", function() {
 				});
 			}
 
+			for (const [first, second] of [["firstRoot", "secondRoot"], ["secondRoot", "firstRoot"]]) {
+				it(`finds the root when another root has the same key (${first} first)`, async function() {
+					assert.isTrue(await CertManager.verifyAttestationChain([chainCerts.firstRootLeaf], [chainCerts[first], chainCerts[second]]));
+				});
+			}
+
+			for (const [first, second] of [["expiredRoot", "renewedRoot"], ["renewedRoot", "expiredRoot"]]) {
+				it(`finds the root when another root has the same name and key (${first} first)`, async function() {
+					assert.isTrue(await CertManager.verifyAttestationChain([chainCerts.renewedRootLeaf], [chainCerts[first], chainCerts[second]]));
+				});
+			}
+
+			it("throws when all matching roots are expired", async function() {
+				await assert.isRejected(
+					CertManager.verifyAttestationChain([chainCerts.renewedRootLeaf], [chainCerts.expiredRoot]),
+					Error,
+					"attestation certificate chain does not verify against a trusted root: The certificate is either not yet valid or expired",
+				);
+			});
+
 			it("doesn't use certificates after removeAll", async function() {
 				CertManager.addCert(chainCerts.root);
 				CertManager.removeAll();
@@ -666,6 +686,19 @@ describe("cert utils", function() {
 				assert.instanceOf(ret, Promise);
 				return ret;
 			});
+
+			for (const roots of [["expiredRoot", "renewedRoot"], ["renewedRoot"]]) {
+				it(`checks the revocation list (${roots.join(", ")})`, async function() {
+					const verify = (crl) => CertManager.verifyCertChain(
+						[chainCerts.renewedRootLeaf],
+						roots.map((root) => chainCerts[root]),
+						[crl],
+						new Date("2025-01-01"),
+					);
+					assert.isTrue((await verify(chainCerts.emptyCrl)).result);
+					await assert.isRejected(verify(chainCerts.revokingCrl), Error, "One of certificates had been revoked");
+				});
+			}
 
 			it("rejects on bad value in certs");
 			it("rejects on bad value in roots");
