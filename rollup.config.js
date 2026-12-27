@@ -36,6 +36,7 @@ const tests = [
 	"test/parseJustExtensions.test.js",
 	"test/parseAppleAttestationData.test.js",
 	"test/response.test.js",
+	"test/specVectors.test.js",
 	"test/toolbox.test.js",
 	"test/utils.test.js",
 	"test/validator.test.js",
