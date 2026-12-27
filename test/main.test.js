@@ -72,6 +72,10 @@ function restoreAttestationFormats() {
 	);
 }
 
+// raw authenticator data flag bits: UP 0x01, BE 0x08, BS 0x10
+const validBackupFlags = [["neither BE nor BS", 0x01], ["BE only", 0x09], ["BE and BS", 0x19]];
+const backupStateWithoutEligibility = "expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set";
+
 describe("Fido2Lib", function() {
 	it("can create FIDO server object", function() {
 		const fs = new Fido2Lib();
@@ -950,6 +954,38 @@ describe("Fido2Lib", function() {
 			);
 		});
 
+		describe("backup flags", function() {
+			// 'none' attestation is unsigned, so the flags can be changed in place
+			function resultWithFlags(flags) {
+				const src = h.lib.makeCredentialAttestationNoneResponse;
+				const attestationObject = new Uint8Array(coerceToArrayBuffer(src.response.attestationObject, "attestationObject").slice(0));
+				const { authData } = tools.cbor.decode(attestationObject);
+				// authData is the last item of the attestation object, AT (0x40) stays set
+				attestationObject[attestationObject.length - authData.length + 32] = 0x40 | flags;
+
+				return serv.attestationResult(
+					{ ...src, response: { ...src.response, attestationObject: attestationObject.buffer } },
+					{
+						challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+						origin: "https://localhost:8443",
+						factor: "either",
+					},
+				);
+			}
+
+			validBackupFlags.forEach(([desc, flags]) => {
+				it(`validates a credential request with ${desc}`, async function() {
+					const res = await resultWithFlags(flags);
+					assert.instanceOf(res, Fido2AttestationResult);
+					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], 0x40 | flags);
+				});
+			});
+
+			it("rejects a credential request with BS but not BE", function() {
+				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			});
+		});
+
 		it("catches bad requests");
 	});
 
@@ -1385,6 +1421,62 @@ describe("Fido2Lib", function() {
 				TypeError,
 				"userVerification should be 'required', 'preferred' or 'discouraged'",
 			);
+		});
+
+		describe("backup flags", function() {
+			const { response } = h.lib.assertionResponse;
+			let pair, publicKey;
+			before(async function() {
+				const { subtle } = tools.webcrypto;
+				pair = await subtle.generateKey(
+					{
+						name: "RSASSA-PKCS1-v1_5",
+						modulusLength: 2048,
+						publicExponent: new Uint8Array([1, 0, 1]),
+						hash: "SHA-256",
+					},
+					true,
+					["sign", "verify"],
+				);
+				const spki = tools.base64.fromArrayBuffer(await subtle.exportKey("spki", pair.publicKey));
+				publicKey = `-----BEGIN PUBLIC KEY-----\n${spki.match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----\n`;
+			});
+
+			// signed over the changed flags, so only the flags can make it invalid
+			async function resultWithFlags(flags) {
+				const authenticatorData = new Uint8Array(coerceToArrayBuffer(response.authenticatorData, "authenticatorData").slice(0));
+				authenticatorData[32] = flags;
+				const clientDataHash = await tools.hashDigest(coerceToArrayBuffer(response.clientDataJSON, "clientDataJSON"));
+				const signature = await tools.webcrypto.subtle.sign(
+					"RSASSA-PKCS1-v1_5",
+					pair.privateKey,
+					appendBuffer(authenticatorData.buffer, clientDataHash),
+				);
+
+				return serv.assertionResult(
+					{ ...h.lib.assertionResponse, response: { ...response, authenticatorData: authenticatorData.buffer, signature } },
+					{
+						challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+						origin: "https://localhost:8443",
+						factor: "either",
+						publicKey,
+						prevCounter: 362,
+						userHandle: null,
+					},
+				);
+			}
+
+			validBackupFlags.forEach(([desc, flags]) => {
+				it(`validates an assertion with ${desc}`, async function() {
+					const res = await resultWithFlags(flags);
+					assert.instanceOf(res, Fido2AssertionResult);
+					assert.strictEqual(new Uint8Array(res.authnrData.get("rawAuthnrData"))[32], flags);
+				});
+			});
+
+			it("rejects an assertion with BS but not BE", function() {
+				return assert.isRejected(resultWithFlags(0x11), Error, backupStateWithoutEligibility);
+			});
 		});
 	});
 

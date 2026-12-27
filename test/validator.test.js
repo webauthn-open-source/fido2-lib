@@ -10,6 +10,7 @@ import {
 	attach,
 	coerceToArrayBuffer,
 	parseAttestationObject,
+	parseAuthenticatorData,
 	parseAuthnrAssertionResponse,
 	parseAuthnrAttestationResponse,
 	parseClientResponse
@@ -848,6 +849,15 @@ describe("attestation validation", function() {
 					attResp.expectations.set("flags", ["UP-or-UV"]);
 					attResp.authnrData.set("flags", new Set(["ED"]));
 					return assert.isRejected(attResp.validateFlags(), Error, "expected User Presence (UP) or User Verification (UV) flag to be set and neither was");
+				});
+
+				it("throws if BS is set but BE is not set", async function() {
+					attResp.expectations.set("flags", ["UP-or-UV"]);
+					const authData = new Uint8Array(37);
+					authData[32] = 0x11; // UP + BS
+					attResp.authnrData.set("flags", (await parseAuthenticatorData(authData.buffer)).get("flags"));
+					await assert.isRejected(attResp.validateFlags(), Error, "expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set");
+					assert.isFalse(attResp.audit.journal.has("flags"));
 				});
 
 				it("throws if any of the RFU flags are set");
