@@ -553,6 +553,53 @@ describe("Fido2Lib", function() {
 			);
 		});
 
+		describe("credential id length", function() {
+			// swaps the credential id of a 'none' attestation, which has no signature over it
+			function resultWithCredIdLength(length) {
+				const { response } = h.lib.makeCredentialAttestationNoneResponse;
+				const attestation = tools.cbor.decode(new Uint8Array(response.attestationObject));
+				const authData = new Uint8Array(attestation.authData);
+				const oldLength = (authData[53] << 8) | authData[54];
+				const rawId = new Uint8Array(length).fill(0xa5);
+				attestation.authData = new Uint8Array([
+					...authData.slice(0, 53),
+					length >> 8,
+					length & 0xff,
+					...rawId,
+					...authData.slice(55 + oldLength),
+				]);
+
+				return serv.attestationResult(
+					{
+						rawId: rawId.buffer,
+						response: {
+							attestationObject: new Uint8Array(tools.cbor.encode(attestation)).buffer,
+							clientDataJSON: response.clientDataJSON,
+						},
+					},
+					{
+						challenge: "33EHav-jZ1v9qwH783aU-j0ARx6r5o-YHh-wd7C6jPbd7Wh6ytbIZosIIACehwf9-s6hXhySHO-HHUjEwZS29w",
+						origin: "https://localhost:8443",
+						factor: "either",
+					},
+				);
+			}
+
+			it("validates a credential id of 1023 bytes", async function() {
+				const res = await resultWithCredIdLength(1023);
+				assert.instanceOf(res, Fido2AttestationResult);
+				assert.strictEqual(res.authnrData.get("credId").byteLength, 1023);
+			});
+
+			it("rejects a credential id of 1024 bytes", function() {
+				return assert.isRejected(
+					resultWithCredIdLength(1024),
+					Error,
+					"authnrData credId should be at most 1023 bytes, got 1024",
+				);
+			});
+		});
+
 		describe("'tpm' attestation with an ECC key", function() {
 			function tpmEccResult(name) {
 				const fixture = tpmEccAttestation[name];
@@ -1003,6 +1050,21 @@ describe("Fido2Lib", function() {
 			};
 
 			const res = await serv.assertionResult(h.lib.assertionResponse, expectations);
+			assert.instanceOf(res, Fido2AssertionResult);
+		});
+
+		it("valid assertion with a credential id longer than 1023 bytes", async function() {
+			const res = await serv.assertionResult(
+				{ ...h.lib.assertionResponse, rawId: new ArrayBuffer(1024) },
+				{
+					challenge: "eaTyUNnyPDDdK8SNEgTEUvz1Q8dylkjjTimYd5X7QAo-F8_Z1lsJi3BilUpFZHkICNDWY8r9ivnTgW7-XZC3qQ",
+					origin: "https://localhost:8443",
+					factor: "either",
+					publicKey: h.lib.assnPublicKey,
+					prevCounter: 362,
+					userHandle: null,
+				},
+			);
 			assert.instanceOf(res, Fido2AssertionResult);
 		});
 

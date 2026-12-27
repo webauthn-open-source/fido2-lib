@@ -718,6 +718,18 @@ describe("attestation validation", function() {
 					return assert.isRejected(attResp.validateCredId(), "authnrData credId was wrong length");
 				});
 
+				it("returns true when 1023 bytes", async function() {
+					attResp.authnrData.set("credId", new ArrayBuffer(1023));
+					attResp.authnrData.set("credIdLen", 1023);
+					assert.isTrue(await attResp.validateCredId());
+				});
+
+				it("throws if longer than 1023 bytes", function() {
+					attResp.authnrData.set("credId", new ArrayBuffer(1024));
+					attResp.authnrData.set("credIdLen", 1024);
+					return assert.isRejected(attResp.validateCredId(), Error, "authnrData credId should be at most 1023 bytes, got 1024");
+				});
+
 				it("throws if credId is undefined", function() {
 					attResp.authnrData.delete("credId");
 					return assert.isRejected(attResp.validateCredId(), "authnrData credId should be ArrayBuffer");
