@@ -52921,14 +52921,11 @@ async function validateCrossOrigin() {
   let expectedCrossOrigin = this.expectations.get("crossOrigin");
   let expectedTopOrigins = this.expectations.get("topOrigin");
   if (crossOrigin === true || topOrigin !== void 0) {
-    if (expectedCrossOrigin === false) {
-      throw new Error("clientData is from a cross-origin iframe, which was not expected");
+    if (expectedCrossOrigin !== true && (expectedCrossOrigin !== void 0 || !Array.isArray(expectedTopOrigins))) {
+      throw new Error("clientData is from a cross-origin iframe, which was not expected, set the expected 'crossOrigin' to true or 'topOrigin' to allow it");
     }
     if (expectedTopOrigins !== void 0 && topOrigin !== void 0 && !expectedTopOrigins.includes(topOrigin)) {
       throw new Error("clientData topOrigin did not match expected topOrigin");
-    }
-    if (expectedCrossOrigin === void 0 && expectedTopOrigins === void 0) {
-      this.audit.warning.set("cross-origin", "the credential was used in a cross-origin iframe, set the expected 'crossOrigin' or 'topOrigin' to allow or reject this");
     }
   }
   for (const field of [
@@ -53349,20 +53346,22 @@ function parseExpectations(exp) {
     const rpId = toolbox_exports.checkRpId(exp.rpId);
     ret.set("rpId", rpId);
   }
-  if (exp.crossOrigin !== void 0) {
-    if (typeof exp.crossOrigin !== "boolean") {
-      throw new TypeError("expected 'crossOrigin' should be boolean, got " + typeof exp.crossOrigin);
+  const crossOrigin = Object.hasOwn(exp, "crossOrigin") ? exp.crossOrigin : void 0;
+  if (crossOrigin !== void 0) {
+    if (typeof crossOrigin !== "boolean") {
+      throw new TypeError("expected 'crossOrigin' should be boolean, got " + typeof crossOrigin);
     }
-    ret.set("crossOrigin", exp.crossOrigin);
+    ret.set("crossOrigin", crossOrigin);
   }
-  if (exp.topOrigin !== void 0) {
-    const topOrigins = Array.isArray(exp.topOrigin) ? exp.topOrigin : [
-      exp.topOrigin
+  const topOrigin = Object.hasOwn(exp, "topOrigin") ? exp.topOrigin : void 0;
+  if (topOrigin !== void 0) {
+    const topOrigins = Array.isArray(topOrigin) ? topOrigin : [
+      topOrigin
     ];
     if (topOrigins.length === 0 || !topOrigins.every((origin) => typeof origin === "string" && origin !== "")) {
       throw new TypeError("expected 'topOrigin' should be a non-empty string or a non-empty array of those");
     }
-    if (exp.crossOrigin === false) {
+    if (crossOrigin === false) {
       throw new TypeError("expected 'topOrigin' conflicts with 'crossOrigin' being false");
     }
     ret.set("topOrigin", topOrigins.map((origin) => toolbox_exports.checkOrigin(origin)));
@@ -55125,7 +55124,7 @@ var Fido2Lib = class {
   /**
    * Creates a FIDO2 server class
    * @param {Object} opts Options for the server
-   * @param {Number} [opts.timeout=60000] The amount of time to wait, in milliseconds, before a call has timed out
+   * @param {Number} [opts.timeout=300000] The amount of time to wait, in milliseconds, before a call has timed out
    * @param {String} [opts.rpId="localhost"] The name of the server
    * @param {String} [opts.rpName="Anonymous Service"] The name of the server
    * @param {String} [opts.rpIcon] A URL for the service's icon. Can be a [RFC 2397]{@link https://tools.ietf.org/html/rfc2397} data URL.
@@ -55137,7 +55136,8 @@ var Fido2Lib = class {
    * @param {String} [opts.authenticatorResidentKey] Indicates whether a discoverable credential (passkey) should be created. Options are "required", "preferred", or "discouraged".
    * Sets `authenticatorRequireResidentKey` to true for "required" and to false otherwise. Throws a TypeError if `authenticatorRequireResidentKey` is also passed and contradicts it.
    * @param {String} [opts.authenticatorUserVerification] Indicates whether user verification should be performed. Options are "required", "preferred", or "discouraged".
-   * @param {String} [opts.attestation="direct"] The preferred attestation type to be used. Options are "direct", "indirect", "enterprise", or "none".
+   * @param {String} [opts.attestation="none"] The preferred attestation type to be used. Options are "direct", "indirect", "enterprise", or "none".
+   * Authenticator attestation has to be requested explicitly, e.g. with "direct".
    * See [AttestationConveyancePreference]{https://w3.org/TR/webauthn/#enumdef-attestationconveyancepreference} in the WebAuthn spec
    * @param {Array<Number>} [opts.cryptoParams=[-7, -257, -8]] A list of COSE algorithm identifiers (e.g. -7)
    * ordered by the preference in which the authenticator should use them.
@@ -55150,7 +55150,7 @@ var Fido2Lib = class {
   constructor(opts) {
     opts = opts || {};
     this.config = {};
-    this.config.timeout = opts.timeout === void 0 ? 6e4 : opts.timeout;
+    this.config.timeout = opts.timeout === void 0 ? 3e5 : opts.timeout;
     checkOptType(this.config, "timeout", "number");
     if (!(this.config.timeout >>> 0 === parseFloat(this.config.timeout))) {
       throw new RangeError("timeout should be zero or positive integer");
@@ -55197,7 +55197,7 @@ var Fido2Lib = class {
         "expected authenticatorUserVerification to be 'required', 'preferred', or 'discouraged', got: " + this.config.authenticatorUserVerification
       );
     }
-    this.config.attestation = opts.attestation || "direct";
+    this.config.attestation = opts.attestation || "none";
     if (this.config.attestation !== "direct" && this.config.attestation !== "indirect" && this.config.attestation !== "enterprise" && this.config.attestation !== "none") {
       throw new TypeError(
         "expected attestation to be 'direct', 'indirect', 'enterprise', or 'none', got: " + this.config.attestation
@@ -55520,8 +55520,8 @@ var Fido2Lib = class {
    * @param {String|Array<String>} expected.origin The expected origin that the authenticator has signed over. For example, "https://localhost:8443" or "https://webauthn.org".
    * An array accepts any of its origins, e.g. a website and its Android app ("android:apk-key-hash:..."), and requires `expected.rpId`.
    * @param {Boolean} [expected.crossOrigin] Whether the credential may be used in an iframe that is not same-origin with its ancestors.
-   * If `false`, such responses are rejected. If `true`, they are accepted with any top-level origin, unless `expected.topOrigin` is set.
-   * If neither this nor `expected.topOrigin` is set, they are accepted with a "cross-origin" entry in `audit.warning`.
+   * If `true`, such responses are accepted with any top-level origin, unless `expected.topOrigin` is set.
+   * If `false`, or if neither this nor `expected.topOrigin` is set, they are rejected.
    * @param {String|Array<String>} [expected.topOrigin] The origin(s) of the top-level pages that may embed the iframe, e.g. "https://partner.example.org".
    * Implies that cross-origin use is allowed. Responses without a top-level origin are accepted, since not all browsers send it. Can't be combined with `crossOrigin: false`.
    * @param {String} expected.factor Which factor is expected for the assertion. Valid values are "first", "second", or "either".
@@ -55569,8 +55569,8 @@ var Fido2Lib = class {
    * @param {String|Array<String>} expected.origin The expected origin that the authenticator has signed over. For example, "https://localhost:8443" or "https://webauthn.org".
    * An array accepts any of its origins, e.g. a website and its Android app ("android:apk-key-hash:..."), and requires `expected.rpId`.
    * @param {Boolean} [expected.crossOrigin] Whether the credential may be used in an iframe that is not same-origin with its ancestors.
-   * If `false`, such responses are rejected. If `true`, they are accepted with any top-level origin, unless `expected.topOrigin` is set.
-   * If neither this nor `expected.topOrigin` is set, they are accepted with a "cross-origin" entry in `audit.warning`.
+   * If `true`, such responses are accepted with any top-level origin, unless `expected.topOrigin` is set.
+   * If `false`, or if neither this nor `expected.topOrigin` is set, they are rejected.
    * @param {String|Array<String>} [expected.topOrigin] The origin(s) of the top-level pages that may embed the iframe, e.g. "https://partner.example.org".
    * Implies that cross-origin use is allowed. Responses without a top-level origin are accepted, since not all browsers send it. Can't be combined with `crossOrigin: false`.
    * @param {String} expected.factor Which factor is expected for the assertion. Valid values are "first", "second", or "either".
