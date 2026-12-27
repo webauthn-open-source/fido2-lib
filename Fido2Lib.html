@@ -80,7 +80,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line61">line 61</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line75">line 75</a>
     </li></ul></dd>
     
 
@@ -512,6 +512,45 @@ See [AuthenticatorSelectionCriteria] <a href="https://w3.org/TR/webauthn/#authen
 
         <tr>
             
+                <td class="name"><code>authenticatorResidentKey</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>Indicates whether a discoverable credential (passkey) should be created. Options are &quot;required&quot;, &quot;preferred&quot;, or &quot;discouraged&quot;.
+Sets <code>authenticatorRequireResidentKey</code> to true for &quot;required&quot; and to false otherwise. Throws a TypeError if <code>authenticatorRequireResidentKey</code> is also passed and contradicts it.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
                 <td class="name"><code>authenticatorUserVerification</code></td>
             
 
@@ -583,7 +622,7 @@ See [AuthenticatorSelectionCriteria] <a href="https://w3.org/TR/webauthn/#authen
                 </td>
             
 
-            <td class="description last"><p>The preferred attestation type to be used.
+            <td class="description last"><p>The preferred attestation type to be used. Options are &quot;direct&quot;, &quot;indirect&quot;, &quot;enterprise&quot;, or &quot;none&quot;.
 See [AttestationConveyancePreference]{https://w3.org/TR/webauthn/#enumdef-attestationconveyancepreference} in the WebAuthn spec</p></td>
         </tr>
 
@@ -619,7 +658,7 @@ See [AttestationConveyancePreference]{https://w3.org/TR/webauthn/#enumdef-attest
             
                 <td class="default">
                 
-                    <code>[-7, -257]</code>
+                    <code>[-7, -257, -8]</code>
                 
                 </td>
             
@@ -627,6 +666,84 @@ See [AttestationConveyancePreference]{https://w3.org/TR/webauthn/#enumdef-attest
             <td class="description last"><p>A list of COSE algorithm identifiers (e.g. -7)
 ordered by the preference in which the authenticator should use them.
 <a href="Fido2Lib.html#attestationResult">attestationResult</a> rejects credentials whose public key algorithm isn't in this list.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>hints</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array.&lt;String></span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>Hints for the client on which authenticators the user is likely to use, ordered by preference.
+WebAuthn Level 3 defines &quot;security-key&quot;, &quot;client-device&quot;, and &quot;hybrid&quot;. Other strings are passed on as well.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>attestationFormats</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array.&lt;String></span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>The preferred attestation statement formats (e.g. &quot;packed&quot;), ordered by preference.
+This is only advisory, the authenticator may use a different format.</p></td>
         </tr>
 
     
@@ -701,7 +818,7 @@ The <code>challenge</code> property is an <code>ArrayBuffer</code> and will need
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line772">line 772</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line848">line 848</a>
     </li></ul></dd>
     
 
@@ -908,6 +1025,41 @@ SHA256(rawChallenge + extraData) and the <code>rawChallenge</code> will be retur
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>opts.allowCredentials</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>Credentials that can be used to sign in, e.g. the ones registered for a known user.
+Each entry is <code>{ type: &quot;public-key&quot;, id, transports }</code>, where <code>id</code> is the credential id as a base64url string or ArrayBuffer.</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -973,7 +1125,7 @@ SHA256(rawChallenge + extraData) and the <code>rawChallenge</code> will be retur
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line601">line 601</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line673">line 673</a>
     </li></ul></dd>
     
 
@@ -1064,7 +1216,8 @@ SHA256(rawChallenge + extraData) and the <code>rawChallenge</code> will be retur
 
             <td class="description last"><p>The assertion result that was generated by the client.
 See <a href="https://w3.org/TR/webauthn/#authenticatorassertionresponse">AuthenticatorAssertionResponse</a> in the WebAuthn spec.
-Binary response values can be passed as a base64url or base64 string, or as an ArrayBuffer.</p>
+Binary response values can be passed as a base64url or base64 string, or as an ArrayBuffer.
+The parsed JSON of the browser's <code>credential.toJSON()</code> can be passed directly.</p>
                 <h6>Properties</h6>
                 
 
@@ -1135,6 +1288,9 @@ Binary response values can be passed as a base64url or base64 string, or as an A
             <td class="type">
             
                 
+<span class="param-type">String</span>
+|
+
 <span class="param-type">ArrayBuffer</span>
 
 
@@ -1156,7 +1312,7 @@ Binary response values can be passed as a base64url or base64 string, or as an A
 
             
 
-            <td class="description last"><p>The rawId returned by the client. If <code>res.rawId</code> is missing, <code>res.id</code> will be used instead. One of them has to be an ArrayBuffer.</p></td>
+            <td class="description last"><p>The rawId returned by the client. If <code>res.rawId</code> is missing, <code>res.id</code> will be used instead. One of them is required.</p></td>
         </tr>
 
     
@@ -1429,6 +1585,80 @@ An array accepts any of its origins, e.g. a website and its Android app (&quot;a
 
         <tr>
             
+                <td class="name"><code>crossOrigin</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>Whether the credential may be used in an iframe that is not same-origin with its ancestors.
+If <code>false</code>, such responses are rejected. If <code>true</code>, they are accepted with any top-level origin, unless <code>expected.topOrigin</code> is set.
+If neither this nor <code>expected.topOrigin</code> is set, they are accepted with a &quot;cross-origin&quot; entry in <code>audit.warning</code>.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>topOrigin</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+|
+
+<span class="param-type">Array.&lt;String></span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>The origin(s) of the top-level pages that may embed the iframe, e.g. &quot;https://partner.example.org&quot;.
+Implies that cross-origin use is allowed. Responses without a top-level origin are accepted, since not all browsers send it. Can't be combined with <code>crossOrigin: false</code>.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
                 <td class="name"><code>factor</code></td>
             
 
@@ -1598,6 +1828,43 @@ This is the public key that was returned for this user during <a href="Fido2Lib.
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>backupEligible</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>Whether the credential was backup eligible (e.g. - a synced passkey) during registration.
+To use it, store <code>regResult.authnrData.get(&quot;flags&quot;).has(&quot;BE&quot;)</code> of the <a href="Fido2Lib.html#attestationResult">attestationResult</a> with the credential.
+Backup eligibility never changes, so validation fails if the assertion has a different value. If omitted, it isn't compared.
+Whether the credential is currently backed up can change, and is <code>authnrData.get(&quot;flags&quot;).has(&quot;BS&quot;)</code> of either result.</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -1701,7 +1968,7 @@ The <code>challenge</code> property is an <code>ArrayBuffer</code> and will need
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line628">line 628</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line704">line 704</a>
     </li></ul></dd>
     
 
@@ -1943,6 +2210,185 @@ Each entry is <code>{ type: &quot;public-key&quot;, id, transports }</code>, whe
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>opts.user</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>The user account to create the credential for. If omitted, <code>user</code> is an empty object that has to be filled in before calling <code>navigator.credentials.create()</code>.</p>
+                <h6>Properties</h6>
+                
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>id</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+|
+
+<span class="param-type">ArrayBuffer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>The user handle, 1 to 64 bytes as a base64url string or ArrayBuffer. It must not contain personal data like a username or email address.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>name</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>The name that identifies the account, e.g. a username or email address</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>displayName</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>""</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>The name of the user, only intended for display</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -2008,7 +2454,7 @@ Each entry is <code>{ type: &quot;public-key&quot;, id, transports }</code>, whe
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line557">line 557</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line615">line 615</a>
     </li></ul></dd>
     
 
@@ -2099,7 +2545,8 @@ Each entry is <code>{ type: &quot;public-key&quot;, id, transports }</code>, whe
 
             <td class="description last"><p>The assertion result that was generated by the client.
 See <a href="https://w3.org/TR/webauthn/#authenticatorattestationresponse">AuthenticatorAttestationResponse</a> in the WebAuthn spec.
-Binary response values can be passed as a base64url or base64 string, or as an ArrayBuffer.</p>
+Binary response values can be passed as a base64url or base64 string, or as an ArrayBuffer.
+The parsed JSON of the browser's <code>credential.toJSON()</code> can be passed directly.</p>
                 <h6>Properties</h6>
                 
 
@@ -2170,6 +2617,9 @@ Binary response values can be passed as a base64url or base64 string, or as an A
             <td class="type">
             
                 
+<span class="param-type">String</span>
+|
+
 <span class="param-type">ArrayBuffer</span>
 
 
@@ -2191,7 +2641,41 @@ Binary response values can be passed as a base64url or base64 string, or as an A
 
             
 
-            <td class="description last"><p>The rawId returned by the client. If <code>res.rawId</code> is missing, <code>res.id</code> will be used instead. One of them has to be an ArrayBuffer.</p></td>
+            <td class="description last"><p>The rawId returned by the client. If <code>res.rawId</code> is missing, <code>res.id</code> will be used instead. One of them is required.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>transports</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array.&lt;String></span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>The transports returned by the client</p></td>
         </tr>
 
     
@@ -2262,6 +2746,40 @@ Binary response values can be passed as a base64url or base64 string, or as an A
             
 
             <td class="description last"><p>The attestationObject returned by the client</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>response.transports</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array.&lt;String></span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>The transports returned by the client, used if <code>res.transports</code> is missing</p></td>
         </tr>
 
     
@@ -2389,6 +2907,80 @@ An array accepts any of its origins, e.g. a website and its Android app (&quot;a
 
         <tr>
             
+                <td class="name"><code>crossOrigin</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>Whether the credential may be used in an iframe that is not same-origin with its ancestors.
+If <code>false</code>, such responses are rejected. If <code>true</code>, they are accepted with any top-level origin, unless <code>expected.topOrigin</code> is set.
+If neither this nor <code>expected.topOrigin</code> is set, they are accepted with a &quot;cross-origin&quot; entry in <code>audit.warning</code>.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>topOrigin</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+|
+
+<span class="param-type">Array.&lt;String></span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>The origin(s) of the top-level pages that may embed the iframe, e.g. &quot;https://partner.example.org&quot;.
+Implies that cross-origin use is allowed. Responses without a top-level origin are accepted, since not all browsers send it. Can't be combined with <code>crossOrigin: false</code>.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
                 <td class="name"><code>factor</code></td>
             
 
@@ -2455,6 +3047,42 @@ If &quot;either&quot;, then either &quot;first&quot; or &quot;second&quot; is ac
 If &quot;required&quot;, this requires that the authenticator performed user verification.
 If &quot;preferred&quot; or &quot;discouraged&quot;, user verification is optional, which conflicts with the &quot;first&quot; factor and throws a TypeError.
 If omitted, <code>factor</code> alone decides whether user verification is required.</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>mediation</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+
+            <td class="description last"><p>The <code>mediation</code> that was used for the <code>navigator.credentials.create()</code> call. Valid values are &quot;silent&quot;, &quot;optional&quot;, &quot;conditional&quot;, or &quot;required&quot;.
+If &quot;conditional&quot; (automatic passkey upgrade), user presence is not required, whatever the <code>factor</code>. User verification is still required if <code>factor</code> is &quot;first&quot; or <code>userVerification</code> is &quot;required&quot;.
+Take this value from what the server requested, never from the client's response. The other values have no effect.</p></td>
         </tr>
 
     
@@ -2560,7 +3188,7 @@ If omitted, <code>factor</code> alone decides whether user verification is requi
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line362">line 362</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line409">line 409</a>
     </li></ul></dd>
     
 
@@ -2695,7 +3323,7 @@ If omitted, <code>factor</code> alone decides whether user verification is requi
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line346">line 346</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line393">line 393</a>
     </li></ul></dd>
     
 
@@ -2830,7 +3458,7 @@ If omitted, <code>factor</code> alone decides whether user verification is requi
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line379">line 379</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line426">line 426</a>
     </li></ul></dd>
     
 
@@ -2990,7 +3618,7 @@ for any future Fido2CreateRequest messages</p></li></ul></dd>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line441">line 441</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line488">line 488</a>
     </li></ul></dd>
     
 
@@ -3182,7 +3810,7 @@ enableExtension for each instantiation of a Fido2Lib.</p></li></ul></dd>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line228">line 228</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line275">line 275</a>
     </li></ul></dd>
     
 
@@ -3389,7 +4017,7 @@ enableExtension for each instantiation of a Fido2Lib.</p></li></ul></dd>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line175">line 175</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line222">line 222</a>
     </li></ul></dd>
     
 
@@ -3531,7 +4159,7 @@ enableExtension for each instantiation of a Fido2Lib.</p></li></ul></dd>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line189">line 189</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line236">line 236</a>
     </li></ul></dd>
     
 
@@ -3616,7 +4244,7 @@ enableExtension for each instantiation of a Fido2Lib.</p></li></ul></dd>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line166">line 166</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line213">line 213</a>
     </li></ul></dd>
     
 
@@ -3783,7 +4411,7 @@ finds multiple matching entries from different sources (e.g. FIDO MDS 1 &amp; FI
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line477">line 477</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line524">line 524</a>
     </li></ul></dd>
     
 
@@ -3868,7 +4496,7 @@ finds multiple matching entries from different sources (e.g. FIDO MDS 1 &amp; FI
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line275">line 275</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line322">line 322</a>
     </li></ul></dd>
     
 
@@ -3956,7 +4584,7 @@ setMdsCollection, an <code>Error</code> will be thrown.</p></li></ul></dd>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="main.js.html">main.js</a>, <a href="main.js.html#line203">line 203</a>
+        <a href="main.js.html">main.js</a>, <a href="main.js.html#line250">line 250</a>
     </li></ul></dd>
     
 
@@ -4124,7 +4752,7 @@ If no entry was found, the Array will be empty.</p>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 10:17:47 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 10:42:44 GMT+0000 (Coordinated Universal Time) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
