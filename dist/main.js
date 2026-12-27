@@ -15,6 +15,7 @@ __export(utils_exports, {
   appendBuffer: () => appendBuffer,
   arrayBufferEquals: () => arrayBufferEquals,
   b64ToJsObject: () => b64ToJsObject,
+  cborItemLength: () => cborItemLength,
   coerceToArrayBuffer: () => coerceToArrayBuffer,
   coerceToBase64: () => coerceToBase64,
   coerceToBase64Url: () => coerceToBase64Url,
@@ -51437,9 +51438,14 @@ async function findCertPath(certs, anchors) {
   let unused = certs.slice(1);
   for (const path of paths) {
     const last = path[path.length - 1];
+    const issuers = [];
     for (const anchor of anchors) {
-      if (await isIssuedBy(last, anchor)) return path;
+      if (await isIssuedBy(last, anchor)) issuers.push(anchor);
     }
+    if (issuers.length > 0) return {
+      path,
+      issuers
+    };
     const remaining = [];
     for (const cert of unused) {
       if (await isIssuedBy(last, cert)) paths.push([
@@ -51454,12 +51460,42 @@ async function findCertPath(certs, anchors) {
 }
 var certMap = /* @__PURE__ */ new Map();
 var trustAnchorMap = /* @__PURE__ */ new Map();
+var appAnchorMap = /* @__PURE__ */ new Map();
+var metadataAnchorMap = /* @__PURE__ */ new Map();
+function storeCert(certBuf, ...anchorMaps) {
+  const cert = new Certificate3(certBuf);
+  const der = coerceToBase64(cert._cert.toSchema().toBER(false), "certificate");
+  certMap.set(cert.getCommonName(), cert);
+  [
+    trustAnchorMap,
+    ...anchorMaps
+  ].forEach((map2) => map2.set(der, cert));
+}
+function addDefaultCerts(certs) {
+  certs.forEach((cert) => storeCert(cert));
+}
+function addMetadataCerts(certs, aaguid) {
+  if (typeof aaguid !== "string") {
+    certs.forEach((cert) => storeCert(cert));
+    return;
+  }
+  aaguid = normalizeAaguid(aaguid);
+  if (!metadataAnchorMap.has(aaguid)) metadataAnchorMap.set(aaguid, /* @__PURE__ */ new Map());
+  certs.forEach((cert) => storeCert(cert, metadataAnchorMap.get(aaguid)));
+}
+function getAnchorsForAaguid(aaguid) {
+  const metadataAnchors = metadataAnchorMap.get(normalizeAaguid(abToHex(aaguid)));
+  return metadataAnchors && [
+    ...metadataAnchors.values(),
+    ...appAnchorMap.values()
+  ];
+}
+function normalizeAaguid(aaguid) {
+  return aaguid.replace(/-/g, "").toLowerCase();
+}
 var CertManager = class _CertManager {
   static addCert(certBuf) {
-    const cert = new Certificate3(certBuf);
-    const commonName = cert.getCommonName();
-    certMap.set(commonName, cert);
-    trustAnchorMap.set(coerceToBase64(cert._cert.toSchema().toBER(false), "certificate"), cert);
+    storeCert(certBuf, appAnchorMap);
     return true;
   }
   static getCerts() {
@@ -51477,6 +51513,8 @@ var CertManager = class _CertManager {
   static removeAll() {
     certMap.clear();
     trustAnchorMap.clear();
+    appAnchorMap.clear();
+    metadataAnchorMap.clear();
   }
   static async verifyCertChain(certs, roots, crls, checkDate) {
     if (!Array.isArray(certs) || certs.length < 1) {
@@ -51507,19 +51545,22 @@ var CertManager = class _CertManager {
       }
       return crl._crl;
     });
-    const path = await findCertPath(certs, roots);
-    const chain = new toolbox_exports.pkijs.CertificateChainValidationEngine({
-      trustedCerts: roots,
-      certs: path.reverse(),
-      crls,
-      checkDate: checkDate || /* @__PURE__ */ new Date()
-    });
-    const res = await chain.verify();
-    if (!res.result) {
-      throw new Error(res.resultMessage);
-    } else {
-      return res;
+    const { path, issuers } = await findCertPath(certs, roots);
+    path.reverse();
+    let res;
+    for (const issuer of issuers) {
+      const chain = new toolbox_exports.pkijs.CertificateChainValidationEngine({
+        trustedCerts: [
+          issuer
+        ],
+        certs: path,
+        crls,
+        checkDate: checkDate || /* @__PURE__ */ new Date()
+      });
+      res = await chain.verify();
+      if (res.result) return res;
     }
+    throw new Error(res.resultMessage);
   }
   /**
   * Verifies an attestation certificate chain against trust anchors.
@@ -52381,6 +52422,7 @@ async function getEmbeddedJwk(jwsHeader, alg) {
     const x5c0 = jwsHeader.x5c[0];
     const cert = new Certificate3(x5c0);
     publicKeyJwk = await cert.getPublicKeyJwk();
+    delete publicKeyJwk.alg;
     publicKeyJwk.kid = publicKeyJwk.kid || cert.getCommonName();
   }
   if (!publicKeyJwk) {
@@ -52547,25 +52589,53 @@ function pemToBase64(pem) {
   pemArr = pemArr.slice(1, pemArr.length - 1);
   return pemArr.join("");
 }
+function readCborHead(bytes, i) {
+  const majorType = bytes[i] >> 5;
+  const info = bytes[i++] & 31;
+  let argument = info;
+  if (info >= 24 && info <= 27) {
+    argument = 0;
+    for (let n = 1 << info - 24; n > 0; n--) {
+      argument = argument * 256 + bytes[i++];
+    }
+  }
+  if ((majorType === 2 || majorType === 3) && info < 28) {
+    i += argument;
+  }
+  if (majorType === 6 && argument !== 64) {
+    throw new Error("CBOR tag " + argument + " is not allowed");
+  }
+  return {
+    majorType,
+    info,
+    argument,
+    end: i
+  };
+}
 function rejectCborTags(bytes) {
   let i = 0;
   while (i < bytes.length) {
-    const majorType = bytes[i] >> 5;
-    const info = bytes[i++] & 31;
-    let argument = info;
-    if (info >= 24 && info <= 27) {
-      argument = 0;
-      for (let n = 1 << info - 24; n > 0; n--) {
-        argument = argument * 256 + bytes[i++];
-      }
-    }
-    if ((majorType === 2 || majorType === 3) && info < 28) {
-      i += argument;
-    }
-    if (majorType === 6 && argument !== 64) {
-      throw new Error("CBOR tag " + argument + " is not allowed");
-    }
+    i = readCborHead(bytes, i).end;
   }
+}
+function cborItemLength(bytes) {
+  let i = 0;
+  let remaining = 1;
+  while (remaining > 0 && i < bytes.length) {
+    const { majorType, info, argument, end } = readCborHead(bytes, i);
+    if (info > 27) {
+      throw new Error("CBOR data item has an indefinite or invalid length");
+    }
+    if (majorType === 4) remaining += argument;
+    if (majorType === 5) remaining += argument * 2;
+    if (majorType === 6) remaining++;
+    remaining--;
+    i = end;
+  }
+  if (!(remaining === 0 && i <= bytes.length)) {
+    throw new Error("CBOR data item is truncated");
+  }
+  return i;
 }
 
 // lib/validator.js
@@ -52698,6 +52768,9 @@ function validateCreateRequest() {
   if (!(req.rawId instanceof ArrayBuffer) && !(req.id instanceof ArrayBuffer)) {
     throw new TypeError("expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId " + typeof req.rawId + " and id " + typeof req.id);
   }
+  if (req.type !== void 0 && req.type !== "public-key") {
+    throw new TypeError("expected 'type' field of request to be 'public-key', got " + req.type);
+  }
   if (typeof req.response !== "object") {
     throw new TypeError("expected 'response' field of request to be Object, got " + typeof req.response);
   }
@@ -52717,6 +52790,9 @@ function validateAssertionResponse() {
   }
   if (!(req.rawId instanceof ArrayBuffer) && !(req.id instanceof ArrayBuffer)) {
     throw new TypeError("expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId " + typeof req.rawId + " and id " + typeof req.id);
+  }
+  if (req.type !== void 0 && req.type !== "public-key") {
+    throw new TypeError("expected 'type' field of request to be 'public-key', got " + req.type);
   }
   if (typeof req.response !== "object") {
     throw new TypeError("expected 'response' field of request to be Object, got " + typeof req.response);
@@ -52861,7 +52937,20 @@ async function validateAssertionSignature() {
     "P-384": "SHA-384",
     "P-521": "SHA-512"
   };
-  let res = await toolbox_exports.verifySignature(key, expectedSignature, appendBuffer(rawAuthnrData, clientDataHash), curveHashes[key.getAlgorithm().namedCurve] || "SHA-256");
+  const { name, namedCurve } = key.getAlgorithm();
+  const hashNames = name === "RSASSA-PKCS1-v1_5" ? [
+    "SHA-256",
+    "SHA-384",
+    "SHA-512"
+  ] : [
+    curveHashes[namedCurve] || "SHA-256"
+  ];
+  const signedData = appendBuffer(rawAuthnrData, clientDataHash);
+  let res = false;
+  for (const hashName of hashNames) {
+    res = await toolbox_exports.verifySignature(key, expectedSignature, signedData, hashName);
+    if (res) break;
+  }
   if (!res) {
     throw new Error("signature validation failed");
   }
@@ -52923,6 +53012,9 @@ async function validateFlags() {
       throw new Error(`expected flag was not set: ${expFlag}`);
     }
   }
+  if (flags.has("RFU4") && !flags.has("RFU3")) {
+    throw new Error("expected Backup State (BS) flag not to be set if Backup Eligibility (BE) is not set");
+  }
   this.audit.journal.add("flags");
   return true;
 }
@@ -52956,6 +53048,9 @@ async function validateCredId() {
   }
   if (credId.byteLength !== credIdLen) {
     throw new Error("authnrData credId was wrong length");
+  }
+  if (credIdLen > 1023) {
+    throw new Error("authnrData credId should be at most 1023 bytes, got " + credIdLen);
   }
   this.audit.journal.add("credId");
   this.audit.journal.add("credIdLen");
@@ -53401,22 +53496,29 @@ async function parseAuthenticatorData(authnrDataArrayBuffer) {
     ret.set("credId", authnrDataBuf.buffer.slice(offset, offset + credIdLen));
     offset += credIdLen;
     const publicKey = new PublicKey();
-    await publicKey.fromCose(authnrDataBuf.buffer.slice(offset, authnrDataBuf.buffer.byteLength));
+    const coseLen = cborItemLength(new Uint8Array(authnrDataArrayBuffer, offset));
+    await publicKey.fromCose(authnrDataBuf.buffer.slice(offset, offset + coseLen));
+    offset += coseLen;
     ret.set("credentialPublicKeyCose", await publicKey.toCose());
     ret.set("credentialPublicKeyJwk", await publicKey.toJwk());
     ret.set("credentialPublicKeyPem", await publicKey.toPem());
   }
   if (extensions2) {
     const cborBytes = new Uint8Array(authnrDataBuf.buffer.slice(offset, authnrDataBuf.buffer.byteLength));
-    rejectCborTags(cborBytes);
-    const cborObjects = toolbox_exports.cbor.decodeMultiple(cborBytes);
-    if (attestation) {
-      cborObjects.shift();
-    }
-    if (cborObjects.length === 0) {
+    if (cborBytes.length === 0) {
       throw new Error("extensions missing");
     }
-    ret.set("webAuthnExtensions", cborObjects);
+    if (cborBytes[0] >> 5 !== 5) {
+      throw new Error("extensions are not a CBOR map");
+    }
+    if (cborItemLength(cborBytes) !== cborBytes.length) {
+      throw new Error("authnrDataArrayBuffer has unexpected bytes after the extensions");
+    }
+    ret.set("webAuthnExtensions", [
+      toolbox_exports.cbor.decode(cborBytes)
+    ]);
+  } else if (offset !== authnrDataBuf.byteLength) {
+    throw new Error("authnrDataArrayBuffer has unexpected bytes at the end, but the ED flag is not set");
   }
   return ret;
 }
@@ -53635,11 +53737,7 @@ var MdsEntry = class {
           throw new Error("unknown authentication algorithm: " + alg);
       }
     }
-    if (this.attestationRootCertificates) {
-      for (const certificate of this.attestationRootCertificates) {
-        CertManager.addCert(certificate);
-      }
-    }
+    addMetadataCerts(this.attestationRootCertificates || [], this.aaguid);
     this.keyProtection = this.keyProtection instanceof Array ? this.keyProtection : keyProtToArr(this.keyProtection);
     function keyProtToArr(kp) {
       const ret = [];
@@ -53689,7 +53787,9 @@ var MdsEntry = class {
       if (tcd & 65504) throw new Error("unknown transaction confirmation display flags: " + (tcd & 65504));
       return ret;
     }
-    this.userVerificationDetails = uvDetailsToSet(this.userVerificationDetails);
+    if (this.userVerificationDetails !== void 0) {
+      this.userVerificationDetails = uvDetailsToSet(this.userVerificationDetails);
+    }
     function uvDetailsToSet(uvList) {
       const ret = [];
       if (!Array.isArray(uvList)) throw new Error("expected userVerificationDetails to be an Array, got: " + uvList);
@@ -53788,7 +53888,6 @@ var MdsCollection = class {
       parsedJws = await toolbox_exports.jwtVerify(tocStr, await toolbox_exports.importJWK(publicKey));
       parsedJws.header = protectedHeader;
       parsedJws.key = publicKey;
-      this.toc = parsedJws.payload;
     } catch (e) {
       e.message = "could not parse and validate MDS TOC: " + e.message;
       throw e;
@@ -53807,9 +53906,11 @@ var MdsCollection = class {
     ];
     const certHeader = parsedJws.header;
     await CertManager.verifyCertChain(certHeader.x5c, rootCerts, crls, checkDate);
-    this.toc.raw = tocStr;
-    if (this.toc.entries.some((entry) => !entry.metadataStatement)) console.warn("[DEPRECATION WARNING] FIDO MDS v2 will be removed in October 2022. Please update to MDS v3!");
-    return this.toc;
+    const toc = parsedJws.payload;
+    toc.raw = tocStr;
+    if (toc.entries.some((entry) => !entry.metadataStatement)) console.warn("[DEPRECATION WARNING] FIDO MDS v2 will be removed in October 2022. Please update to MDS v3!");
+    this.toc = toc;
+    return toc;
   }
   /**
   * Returns the parsed and validated Table of Contents object from {@link getToc}
@@ -54073,13 +54174,13 @@ async function validateSignature(rawClientData, authenticatorData, sig2, hashAlg
 }
 async function validateCerts(attCert, aaguid, x5c, audit) {
   if (CertManager.getCerts().size === 0) {
-    u2fRootCerts.forEach((cert) => CertManager.addCert(cert));
+    addDefaultCerts(u2fRootCerts);
   }
   const chain = [
     attCert,
     ...x5c
   ];
-  if (!await CertManager.verifyAttestationChain(chain)) {
+  if (!await CertManager.verifyAttestationChain(chain, getAnchorsForAaguid(aaguid))) {
     audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
   }
   audit.journal.add("x5c");
@@ -54122,6 +54223,14 @@ async function packedValidateSurrogate() {
   const { algName, hashAlg } = this.authnrData.get("alg");
   if (algName === void 0) {
     throw new Error("packed attestation: unknown algorithm " + algName);
+  }
+  let credentialAlg;
+  toolbox_exports.cbor.decodeMultiple(new Uint8Array(this.authnrData.get("credentialPublicKeyCose")), (cose) => {
+    credentialAlg = cose[3];
+    return false;
+  });
+  if (algMap.get(credentialAlg)?.algName !== algName) {
+    throw new Error("packed attestation: alg " + algName + " does not match credential public key algorithm " + credentialAlg);
   }
   const res = await validateSelfSignature(this.clientData.get("rawClientDataJson"), this.authnrData.get("rawAuthnrData"), this.authnrData.get("sig"), hashAlg, this.authnrData.get("credentialPublicKeyPem"));
   if (!res || typeof res !== "boolean") {
@@ -54173,7 +54282,7 @@ async function fidoU2fValidateFn() {
   }
   this.audit.journal.add("x5c");
   if (CertManager.getCerts().size === 0) {
-    u2fRootCerts.forEach((cert) => CertManager.addCert(cert));
+    addDefaultCerts(u2fRootCerts);
   }
   const attCert = new Certificate3(parsedAttCert);
   if (!await CertManager.verifyAttestationChain([
@@ -54707,7 +54816,7 @@ async function tpmValidateFn() {
     attCert,
     ...this.authnrData.get("x5c")
   ];
-  if (!await CertManager.verifyAttestationChain(chain)) {
+  if (!await CertManager.verifyAttestationChain(chain, getAnchorsForAaguid(this.authnrData.get("aaguid")))) {
     this.audit.warning.set("attesation-not-validated", "could not validate attestation because the root attestation certification could not be found");
   }
   if (attCert.getVersion() !== 3) {
