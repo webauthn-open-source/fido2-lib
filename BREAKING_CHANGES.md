@@ -33,7 +33,7 @@ When upgrading from v3 to v5, both sections apply.
 
 ## v4
 
-**Node.js 22 or newer is required**, preferably the latest 22.x: versions before 22.12 can't load the library with `require`. This is the reason for the major version, and for most apps updating Node.js is the only step.
+**Node.js 22.12 or newer is required.** This is the reason for the major version, and for most apps updating Node.js is the only step.
 
 A few other changes need action only if you use the feature:
 

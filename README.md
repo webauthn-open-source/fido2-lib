@@ -61,7 +61,7 @@ import { Fido2Lib } from "fido2-lib";
 Import the npm package directly:
 
 ```ts
-import { Fido2Lib } from "npm:fido2-lib@4";
+import { Fido2Lib } from "npm:fido2-lib@5";
 ```
 
 Or add it to your project, then import it from `"fido2-lib"` as in Node:
