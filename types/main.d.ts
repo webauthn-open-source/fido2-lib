@@ -95,10 +95,25 @@ declare module "fido2-lib" {
 
   interface AttestationResult {
     id?: BinaryInput;
-    rawId?: ArrayBuffer;
+    rawId?: BinaryInput;
     type?: string;
     transports?: string[];
-    response: { clientDataJSON: BinaryInput; attestationObject: BinaryInput };
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    authenticatorAttachment?: string | null;
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    clientExtensionResults?: any;
+    response: {
+      clientDataJSON: BinaryInput;
+      attestationObject: BinaryInput;
+      /** Used if the top-level `transports` is not given */
+      transports?: string[];
+      /** Accepted as part of `credential.toJSON()`, but not used */
+      authenticatorData?: BinaryInput;
+      /** Accepted as part of `credential.toJSON()`, but not used */
+      publicKey?: BinaryInput | null;
+      /** Accepted as part of `credential.toJSON()`, but not used */
+      publicKeyAlgorithm?: number;
+    };
   }
 
   type ExpectedOrigin =
@@ -158,8 +173,12 @@ declare module "fido2-lib" {
 
   interface AssertionResult {
     id?: BinaryInput;
-    rawId?: ArrayBuffer;
+    rawId?: BinaryInput;
     type?: string;
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    authenticatorAttachment?: string | null;
+    /** Accepted as part of `credential.toJSON()`, but not used */
+    clientExtensionResults?: any;
     response: {
       clientDataJSON: BinaryInput;
       authenticatorData: BinaryInput;

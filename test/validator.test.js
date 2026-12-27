@@ -346,6 +346,22 @@ describe("attestation validation", function() {
 					}, TypeError, "expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId object and id undefined");
 				});
 
+				it("accepts a string id or rawId", function() {
+					for (const ids of [{ rawId: "-_-_" }, { rawId: "+/+/", id: 1 }, { id: "AA==" }, { rawId: null, id: "AAA" }]) {
+						attResp.request = { response: attResp.request.response, ...ids };
+						assert.isTrue(attResp.validateCreateRequest());
+					}
+				});
+
+				it("throws if the string id is malformed", function() {
+					for (const [ids, field] of [[{ rawId: "", id: "AAAA" }, "rawId"], [{ rawId: "AAAA!" }, "rawId"], [{ id: "A" }, "id"]]) {
+						attResp.request = { response: attResp.request.response, ...ids };
+						assert.throws(() => {
+							attResp.validateCreateRequest();
+						}, TypeError, "expected '" + field + "' field of request to be a non-empty base64url or base64 String");
+					}
+				});
+
 				it("accepts a missing type and 'public-key'", function() {
 					assert.notProperty(attResp.request, "type");
 					assert.isTrue(attResp.validateCreateRequest());
@@ -1192,6 +1208,22 @@ describe("assertion validation", function() {
 			assert.throws(() => {
 				assnResp.validateAssertionResponse();
 			}, TypeError, "expected 'id' or 'rawId' field of request to be ArrayBuffer, got rawId object and id undefined");
+		});
+
+		it("accepts a string id or rawId", function() {
+			for (const ids of [{ rawId: "-_-_" }, { rawId: "+/+/", id: 1 }, { id: "AA==" }, { rawId: null, id: "AAA" }]) {
+				assnResp.request = { response: assnResp.request.response, ...ids };
+				assert.isTrue(assnResp.validateAssertionResponse());
+			}
+		});
+
+		it("throws if the string id is malformed", function() {
+			for (const [ids, field] of [[{ rawId: "", id: "AAAA" }, "rawId"], [{ rawId: "AAAA!" }, "rawId"], [{ id: "A" }, "id"]]) {
+				assnResp.request = { response: assnResp.request.response, ...ids };
+				assert.throws(() => {
+					assnResp.validateAssertionResponse();
+				}, TypeError, "expected '" + field + "' field of request to be a non-empty base64url or base64 String");
+			}
 		});
 
 		it("accepts a missing type and 'public-key'", function() {

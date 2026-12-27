@@ -53,6 +53,16 @@ describe("parseClientData", function() {
 		}
 	});
 
+	it("uses the id if there is no rawId", function() {
+		const { rawId, response } = h.lib.assertionResponse;
+		const withString = Object.freeze({ id: "AQID", response });
+		assert.deepEqual([...new Uint8Array(parseClientResponse(withString).get("rawId"))], [1, 2, 3]);
+
+		const withArrayBuffer = { id: rawId, response };
+		assert.strictEqual(parseClientResponse(withArrayBuffer).get("rawId"), rawId);
+		assert.strictEqual(withArrayBuffer.rawId, rawId);
+	});
+
 	it("throws error when args are wrong format");
 	it("throws when buffer doesn't contain JSON");
 	it("throws on malformatted JSON");

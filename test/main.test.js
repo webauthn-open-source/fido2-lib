@@ -510,6 +510,219 @@ describe("Fido2Lib", function() {
 		});
 	});
 
+	describe("result of credential.toJSON()", function() {
+		const origin = "https://localhost:8443";
+		const challenge = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+		// differs between base64url and base64, and needs two padding characters
+		const credId = Uint8Array.from({ length: 31 }, (_, i) => [0xfb, 0xef, 0xff][i % 3]);
+		const id = tools.base64.fromArrayBuffer(credId.buffer, true);
+		const base64Id = tools.base64.fromArrayBuffer(credId.buffer);
+		const otherId = tools.base64.fromArrayBuffer(new Uint8Array(31).buffer, true);
+		const malformedIds = ["", "=", "==", "A", "AAAAA", "AA=", "AAA==", "AAAA=", "AA===", "A+_A", "AA AA", "AAAA\n", "AA=A", "\u00e4AAA"];
+		const malformed = (field) => `expected '${field}' field of request to be a non-empty base64url or base64 String`;
+		const notAnId = "expected 'id' or 'rawId' field of request to be ArrayBuffer";
+		let registrationJson, loginJson, publicKey;
+
+		// nothing in the input may be changed, writing to it throws
+		function parseFrozen(json) {
+			return JSON.parse(json, (_key, value) => Object.freeze(value));
+		}
+
+		const register = (credential) => new Fido2Lib().attestationResult(
+			credential,
+			{ challenge, origin, factor: "first" },
+		);
+		const login = (credential, allowedId = id) => new Fido2Lib().assertionResult(
+			credential,
+			{
+				challenge, origin, factor: "first", publicKey, prevCounter: 0, userHandle: "dXNlcg",
+				allowCredentials: [{ type: "public-key", id: allowedId }],
+			},
+		);
+		const ceremonies = {
+			registration: [() => registrationJson, register, "id and credId were not the same"],
+			login: [() => loginJson, login, "Credential ID does not match any value in allowCredentials"],
+		};
+
+		// comparable content of a result, without the request
+		function contentOf(result) {
+			return JSON.stringify([result.authnrData, result.clientData, result.audit], (_key, value) => {
+				if (value instanceof ArrayBuffer) return tools.base64.fromArrayBuffer(value);
+				return value instanceof Map || value instanceof Set ? [...value] : value;
+			});
+		}
+
+		before(async function() {
+			const { subtle } = tools.webcrypto;
+			const base64url = (bytes) => tools.base64.fromArrayBuffer(Uint8Array.from(bytes).buffer, true);
+			const clientData = (type) => new TextEncoder().encode(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
+			const rpIdHash = new Uint8Array(await tools.hashDigest("localhost"));
+			const pair = await subtle.generateKey(
+				{ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+				true,
+				["sign", "verify"],
+			);
+			const { n } = await subtle.exportKey("jwk", pair.publicKey);
+			const cose = [
+				0xa4, 0x01, 0x03, 0x03, 0x39, 0x01, 0x00,
+				0x20, 0x59, 0x01, 0x00, ...new Uint8Array(coerceToArrayBuffer(n, "n")), 0x21, 0x43, 1, 0, 1,
+			];
+			const authData = Uint8Array.from([...rpIdHash, 0x45, 0, 0, 0, 0, ...new Uint8Array(16), 0, credId.length, ...credId, ...cose]);
+			const common = { id, rawId: id, authenticatorAttachment: "platform", type: "public-key" };
+			registrationJson = JSON.stringify({
+				...common,
+				clientExtensionResults: { credProps: { rk: true } },
+				response: {
+					clientDataJSON: base64url(clientData("webauthn.create")),
+					authenticatorData: base64url(authData),
+					transports: ["hybrid", "internal"],
+					publicKey: base64url(new Uint8Array(await subtle.exportKey("spki", pair.publicKey))),
+					publicKeyAlgorithm: -257,
+					attestationObject: base64url(tools.cbor.encode({ fmt: "none", attStmt: {}, authData })),
+				},
+			});
+
+			const loginAuthData = Uint8Array.from([...rpIdHash, 0x05, 0, 0, 0, 1]);
+			const loginClientData = clientData("webauthn.get");
+			const signature = await subtle.sign(
+				"RSASSA-PKCS1-v1_5",
+				pair.privateKey,
+				appendBuffer(loginAuthData.buffer, await tools.hashDigest(loginClientData.buffer)),
+			);
+			loginJson = JSON.stringify({
+				...common,
+				clientExtensionResults: {},
+				response: {
+					clientDataJSON: base64url(loginClientData),
+					authenticatorData: base64url(loginAuthData),
+					signature: base64url(new Uint8Array(signature)),
+					userHandle: "dXNlcg",
+				},
+			});
+
+			publicKey = (await register({ ...JSON.parse(registrationJson), rawId: credId.buffer })).authnrData.get("credentialPublicKeyPem");
+		});
+
+		it("registers and logs in", async function() {
+			const registration = await register(parseFrozen(registrationJson));
+			assert.instanceOf(registration, Fido2AttestationResult);
+			assert.deepEqual(registration.authnrData.get("transports"), ["hybrid", "internal"]);
+			assert.isTrue(arrayBufferEquals(registration.authnrData.get("credId"), credId.buffer));
+			const assertion = await login(parseFrozen(loginJson));
+			assert.instanceOf(assertion, Fido2AssertionResult);
+			assert.isTrue(arrayBufferEquals(assertion.clientData.get("rawId"), credId.buffer));
+			assert.strictEqual(assertion.authnrData.get("counter"), 1);
+		});
+
+		it("rejects a login with a signature over other data", function() {
+			const credential = JSON.parse(loginJson);
+			// same length and flags, but another counter
+			const authenticatorData = new Uint8Array(coerceToArrayBuffer(credential.response.authenticatorData, "authenticatorData"));
+			authenticatorData[36]++;
+			credential.response.authenticatorData = tools.base64.fromArrayBuffer(authenticatorData.buffer, true);
+			return assert.isRejected(login(credential), Error, "signature validation failed");
+		});
+
+		Object.entries(ceremonies).forEach(([name, [getJson, run, mismatch]]) => {
+			const runWith = (fields) => run(parseFrozen(JSON.stringify({ ...JSON.parse(getJson()), ...fields })));
+
+			it(`accepts base64url and base64 ids (${name})`, async function() {
+				for (const value of [id, id + "==", base64Id, base64Id.replace("==", "")]) {
+					for (const ids of [{ rawId: value }, { id: value, rawId: undefined }, { id: value, rawId: null }]) {
+						const result = await runWith(ids);
+						assert.isTrue(arrayBufferEquals(result.clientData.get("rawId"), credId.buffer));
+					}
+				}
+			});
+
+			it(`rejects malformed ids (${name})`, async function() {
+				for (const value of malformedIds) {
+					await assert.isRejected(runWith({ rawId: value }), TypeError, malformed("rawId"));
+					await assert.isRejected(runWith({ rawId: undefined, id: value }), TypeError, malformed("id"));
+				}
+				for (const value of [0, 1, true, false, {}, [1]]) {
+					await assert.isRejected(runWith({ rawId: value }), TypeError, notAnId);
+					await assert.isRejected(runWith({ rawId: undefined, id: value }), TypeError, notAnId);
+				}
+				await assert.isRejected(runWith({ rawId: undefined, id: undefined }), TypeError, notAnId);
+			});
+
+			it(`rejects the id of another credential and prefers rawId (${name})`, async function() {
+				await assert.isRejected(runWith({ rawId: otherId }), Error, mismatch);
+				await assert.isRejected(runWith({ rawId: undefined, id: otherId }), Error, mismatch);
+				await runWith({ id: otherId });
+			});
+
+			it(`accepts an ArrayBuffer rawId next to any id (${name})`, async function() {
+				for (const value of [undefined, id, otherId, ...malformedIds]) {
+					const result = await run({ ...parseFrozen(getJson()), rawId: credId.buffer, id: value });
+					assert.strictEqual(result.request.rawId, credId.buffer);
+				}
+			});
+
+			it(`accepts an ArrayBuffer id (${name})`, async function() {
+				for (const rawId of [undefined, null, "", id, id + "="]) {
+					const result = await run({ ...parseFrozen(getJson()), rawId, id: credId.buffer });
+					assert.isTrue(arrayBufferEquals(result.clientData.get("rawId"), credId.buffer));
+				}
+			});
+
+			it(`ignores the values of unused fields (${name})`, async function() {
+				const expected = contentOf(await run(parseFrozen(getJson())));
+				const { response } = JSON.parse(getJson());
+				const unused = name === "registration" ? ["authenticatorData", "publicKey", "publicKeyAlgorithm"] : ["publicKey", "transports"];
+				for (const bogus of [undefined, null, "", "bogus!", otherId, -7, {}, [1], { appid: true }]) {
+					const result = await runWith({
+						authenticatorAttachment: bogus,
+						clientExtensionResults: bogus,
+						response: { ...response, ...Object.fromEntries(unused.map((field) => [field, bogus])) },
+					});
+					assert.strictEqual(contentOf(result), expected);
+				}
+			});
+		});
+
+		it("rejects a login if the id is not allowed", function() {
+			return assert.isRejected(login(parseFrozen(loginJson), otherId), Error, ceremonies.login[2]);
+		});
+
+		describe("transports", function() {
+			async function transportsOf(topLevel, inResponse) {
+				const credential = JSON.parse(registrationJson);
+				credential.transports = topLevel;
+				credential.response.transports = inResponse;
+				return (await register(parseFrozen(JSON.stringify(credential)))).authnrData.get("transports");
+			}
+
+			it("are taken from the top level, else from the response", async function() {
+				assert.deepEqual(await transportsOf(["usb"], ["nfc"]), ["usb"]);
+				assert.deepEqual(await transportsOf([], ["nfc"]), []);
+				assert.deepEqual(await transportsOf(undefined, ["nfc"]), ["nfc"]);
+				assert.deepEqual(await transportsOf(null, ["nfc"]), ["nfc"]);
+				assert.deepEqual(await transportsOf(undefined, []), []);
+				assert.deepEqual(await transportsOf(["usb"], "ignored"), ["usb"]);
+			});
+
+			it("may be missing", async function() {
+				assert.isUndefined(await transportsOf(undefined, undefined));
+				assert.isUndefined(await transportsOf(undefined, null));
+				assert.isNull(await transportsOf(null, undefined));
+			});
+
+			it("are validated in both places", async function() {
+				for (const [value, message] of [
+					["usb", "expected transports to be 'null' or 'array<string>'"],
+					["", "expected transports to be 'null' or 'array<string>'"],
+					[{}, "expected transports to be 'null' or 'array<string>'"],
+					[["usb", 1], "expected transports[1] to be 'string'"],
+				]) {
+					await assert.isRejected(transportsOf(value, ["usb"]), Error, message);
+					await assert.isRejected(transportsOf(undefined, value), Error, message);
+				}
+			});
+		});
+	});
+
 	describe("attestationResult", function() {
 		let serv;
 		beforeEach(function() {
