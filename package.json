@@ -6,6 +6,11 @@
   "main": "dist/main.cjs",
   "module": "lib/main.js",
   "types": "./types/main.d.ts",
+  "files": [
+    "dist",
+    "lib",
+    "types"
+  ],
   "scripts": {
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
